@@ -1,16 +1,12 @@
 import {
   type AnimationClip,
   Bone,
-  BoxGeometry,
   BufferGeometry,
   Color,
-  CylinderGeometry,
-  DoubleSide,
-  ExtrudeGeometry,
   Float32BufferAttribute,
   FogExp2,
   Frustum,
-  Group,
+  type Group,
   InstancedMesh,
   Line,
   LineBasicMaterial,
@@ -27,7 +23,6 @@ import {
   Quaternion,
   Scene,
   type ShaderMaterial,
-  Shape,
   type Skeleton,
   SkinnedMesh,
   Sphere,
@@ -48,10 +43,10 @@ import { type Avatar, createAvatar, poseAvatar } from "./avatar";
 import { type BubbleField, createBubbles, updateBubbles } from "./bubbles";
 import {
   colorCharacterEquipment,
-  createCharacterModel,
   disposeCharacterMaterials,
   loadCharacter,
 } from "./character-assets";
+import { isGlove } from "./character-style";
 import {
   applyCharacterVisorReflection,
   createCharacterVisorReflection,
@@ -59,9 +54,10 @@ import {
 import type { CharacterSpecies } from "./characters";
 import { atPlayingDepth } from "./depth";
 import { updateFirstPersonArms } from "./first-person-arms";
+import { makePuck, makeStick } from "./hockey-equipment";
 import { createSwimMotion, type SwimMotion, updateSwimMotion } from "./motion";
 import { createShadowTexture, updateShadows } from "./shadows";
-import { shareCharacterSkeleton } from "./skeletons";
+import { SwimmerRoot, shareCharacterSkeleton } from "./skeletons";
 import {
   bladeMirror,
   bladeOrientation,
@@ -69,7 +65,7 @@ import {
   REST_BLADE_YAW,
   STICK_GRIP,
 } from "./stick";
-import { type Player, POOL, type Simulation, STICK_OUTLINE } from "./types";
+import { type Player, POOL, type Simulation } from "./types";
 import { captureWater, createWater, type WaterSurface } from "./water";
 import { type CameraRig, updateWorldCamera } from "./world-camera";
 
@@ -98,7 +94,7 @@ export type World = {
   scene: Scene;
   camera: PerspectiveCamera;
   swimmers: SwimmerView[];
-  puck: Group;
+  puck: Mesh;
   shaders: ShaderMaterial[];
   bubbles: BubbleField;
   water: WaterSurface;
@@ -116,81 +112,6 @@ export type World = {
   reviewCamera?: CameraRig["reviewCamera"];
   visorReflection?: ReturnType<typeof createCharacterVisorReflection>;
   reviewCharacter?: CharacterSpecies;
-};
-
-const material = (
-  color: number,
-  roughness = 0.65,
-  metalness = 0,
-): MeshStandardMaterial =>
-  new MeshStandardMaterial({ color, roughness, metalness });
-
-const makePuck = (): Group => {
-  const group = new Group();
-  group.add(
-    new Mesh(
-      new CylinderGeometry(0.042, 0.042, 0.032, 24),
-      material(0xf33c77, 0.6),
-    ),
-  );
-  const top = new Mesh(
-    new CylinderGeometry(0.032, 0.032, 0.002, 24),
-    material(0xff79a3, 0.65),
-  );
-  top.position.y = 0.018;
-  group.add(top);
-  const stripe = new Mesh(
-    new BoxGeometry(0.005, 0.002, 0.05),
-    material(0xf55c91),
-  );
-  stripe.position.y = 0.0195;
-  group.add(stripe);
-  return group;
-};
-
-const makeStick = (): Mesh => {
-  const shape = new Shape();
-  const first = STICK_OUTLINE.at(0);
-  if (first) shape.moveTo(first[0], -first[1]);
-  for (const point of STICK_OUTLINE.slice(1)) shape.lineTo(point[0], -point[1]);
-  shape.closePath();
-  const geometry = new ExtrudeGeometry(shape, {
-    depth: 0.017,
-    bevelEnabled: true,
-    bevelSize: 0.002,
-    bevelThickness: 0.002,
-    bevelSegments: 1,
-    steps: 1,
-  });
-  geometry.rotateX(-Math.PI / 2);
-  geometry.translate(0, -0.0085, 0);
-  const stick = new Mesh(
-    geometry,
-    new MeshStandardMaterial({
-      color: 0x161b27,
-      roughness: 0.39,
-      side: DoubleSide,
-    }),
-  );
-  const recess = new Shape();
-  recess.moveTo(-0.128, -0.046);
-  recess.quadraticCurveTo(-0.135, -0.02, -0.12, 0.005);
-  recess.quadraticCurveTo(-0.107, -0.027, -0.074, -0.04);
-  recess.quadraticCurveTo(-0.027, -0.053, 0.004, -0.055);
-  recess.quadraticCurveTo(0.01, -0.06, -0.016, -0.061);
-  recess.quadraticCurveTo(-0.106, -0.065, -0.128, -0.046);
-  const inset = new ExtrudeGeometry(recess, {
-    depth: 0.001,
-    bevelEnabled: true,
-    bevelSize: 0.0015,
-    bevelThickness: 0.001,
-    bevelSegments: 2,
-    steps: 1,
-  });
-  inset.rotateX(-Math.PI / 2);
-  inset.translate(0, 0.0105, 0);
-  stick.add(new Mesh(inset, stick.material));
-  return stick;
 };
 
 export const createWorld = (canvas: HTMLCanvasElement): World => {
@@ -231,12 +152,13 @@ export const createWorld = (canvas: HTMLCanvasElement): World => {
     new MeshBasicMaterial({
       color: 0x145469,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.48,
       map: createShadowTexture(),
       depthWrite: false,
     }),
-    13,
+    25,
   );
+  shadows.frustumCulled = false;
   scene.add(shadows);
   const trailGeometry = new BufferGeometry();
   trailGeometry.setAttribute(
@@ -306,9 +228,6 @@ export const setWorldArena = async (
   }
   world.arena = arena;
   world.scene.add(arena.root);
-  world.scene.background = arena.sky;
-  world.scene.backgroundBlurriness = 0;
-  world.scene.backgroundIntensity = id === "city" ? 0.85 : 1;
   world.scene.environment = arena.sky;
   world.renderer.shadowMap.needsUpdate = true;
   const tint = world.water.mesh.material.uniforms.uTint;
@@ -338,7 +257,7 @@ export const createSwimmerView = (
   scene: Scene,
   clips: AnimationClip[] = [],
 ): SwimmerView => {
-  const root = new Group();
+  const root = new SwimmerRoot();
   const model = clone(template);
   shareCharacterSkeleton(model);
   const bones = new Map<string, Bone>();
@@ -456,13 +375,19 @@ const prepareSwimmer = (
   const task = loadCharacter(species)
     .then((asset): void => {
       if (!world.loaded || view.pendingAppearance !== appearance) return;
-      const model = createCharacterModel(asset.scene, species, team);
+      const avatar = createAvatar(asset.scene, asset.animations, {
+        species,
+        team,
+      });
       if (world.visorReflection)
-        applyCharacterVisorReflection(model, world.visorReflection.texture);
+        applyCharacterVisorReflection(
+          avatar.model,
+          world.visorReflection.texture,
+        );
       if (view.avatar) {
         disposeSwimmerAvatar(view.avatar);
       }
-      view.avatar = createAvatar(model, asset.animations);
+      view.avatar = avatar;
       view.avatar.root.visible = false;
       world.scene.add(view.avatar.root);
       disposeCharacterMaterials(view.model);
@@ -604,25 +529,13 @@ export const poseSwimmer = (
   }
   const showEquipment = !player.human || !firstPerson || atPlayingDepth(player);
   view.stick.visible = showEquipment;
+  const holdingPaw = player.handedness === "right" ? "GripPawR" : "GripPawL";
   for (const object of view.meshes) {
-    const protectedSide = player.handedness === "right" ? "R" : "L";
-    const isMitten =
-      object.name.endsWith("Mitten") || object.name.endsWith("Cuff");
-    const isBarePaw = /^GripPaw[LR]$/.test(object.name);
-    const belongsToProtectedPaw = object.name.startsWith(
-      `GripPaw${protectedSide}`,
-    );
     object.visible =
-      (!isMitten || belongsToProtectedPaw) &&
-      (!isBarePaw ||
-        !belongsToProtectedPaw ||
-        view.motion.actions.size === 0) &&
+      !isGlove(object.name) &&
       (!player.human ||
         !firstPerson ||
-        (showEquipment &&
-          object.name.startsWith(
-            player.handedness === "right" ? "GripPawR" : "GripPawL",
-          )));
+        (showEquipment && object.name.startsWith(holdingPaw)));
   }
   view.root.updateMatrixWorld(true);
   const pawName = player.handedness === "right" ? "pawR" : "pawL";
@@ -781,6 +694,12 @@ export const renderWorld = (
       )
         void prepareSwimmer(world, view, player).catch(console.warn);
       poseSwimmer(view, player, time, active, alpha, firstPerson);
+      if (firstPerson && view.avatar?.root.visible)
+        updateFirstPersonArms(
+          view.avatar.firstPersonArms,
+          world.camera,
+          view.avatar.motion,
+        );
     }
   }
   world.puck.quaternion.slerpQuaternions(
@@ -796,10 +715,7 @@ export const renderWorld = (
     positions.needsUpdate = true;
     world.trail.geometry.setDrawRange(0, state.playground.trace.length);
   }
-  for (const swimmer of world.swimmers)
-    if (swimmer.avatar?.root.visible)
-      updateFirstPersonArms(swimmer.avatar.firstPersonArms, world.camera);
-  updateShadows(world.shadows, state);
+  updateShadows(world.shadows, state, alpha, world.swimmers);
   updateBubbles(world.bubbles, state.players, dt, time);
   const heightUniform = world.bubbles.points.material.uniforms.uHeight;
   if (heightUniform) heightUniform.value = world.renderer.domElement.height;

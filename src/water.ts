@@ -7,10 +7,10 @@ import {
   PlaneGeometry,
   type Scene,
   ShaderMaterial,
-  Vector3,
   WebGLCubeRenderTarget,
   type WebGLRenderer,
 } from "three";
+import { surfaceTexture } from "./painted-surface";
 import { POOL } from "./types";
 
 export type WaterSurface = {
@@ -36,7 +36,7 @@ export const createWater = (): WaterSurface => {
       uTime: { value: 0 },
       uTint: { value: new Color(0x45c3ce) },
       uReflection: { value: reflection.texture },
-      uCapture: { value: new Vector3(0, POOL.depth, 0) },
+      uPaint: { value: surfaceTexture() },
     },
     vertexShader: `
       uniform float uTime;
@@ -57,14 +57,18 @@ export const createWater = (): WaterSurface => {
       }`,
     fragmentShader: `
       uniform samplerCube uReflection;
+      uniform sampler2D uPaint;
       uniform vec3 uTint;
       uniform float uTime;
       varying vec3 vWorld;
       varying vec3 vNormal;
       void main() {
         vec3 view = normalize(cameraPosition - vWorld);
-        vec3 micro = vec3(sin(vWorld.z * 12. + uTime * 1.4), 0., cos(vWorld.x * 11. - uTime * 1.1)) * .004;
-        vec3 normal = normalize(vNormal + micro);
+        vec2 drift = vec2(.024,-.017) * uTime;
+        vec4 swell = texture2D(uPaint, vWorld.xz * .14 + drift);
+        vec4 wave = texture2D(uPaint, vWorld.zx * .26 - drift + swell.a * .028);
+        vec2 ripple = (vec2(swell.a, wave.a) - .5) * .038;
+        vec3 normal = normalize(vNormal + vec3(ripple.x,0.,ripple.y));
         bool below = cameraPosition.y < vWorld.y;
         if (below) normal = -normal;
         float cosine = clamp(dot(view, normal), 0., 1.);
@@ -76,7 +80,8 @@ export const createWater = (): WaterSurface => {
         vec3 transmission = uTint;
         vec3 color = mix(transmission, reflection * vec3(.72,.97,1.04), reflectivity);
         float glint = pow(max(0., dot(reflect(normalize(vec3(.3,-1.,.25)), normal), view)), 150.);
-        color += vec3(.42,.89,1.) * glint * .4;
+        float crest = smoothstep(.64,.84,wave.b * swell.a) * smoothstep(.18,.52,cosine);
+        color += vec3(.68,.92,1.) * (glint * .52 + crest * .37);
         float alpha = mix(.16, .94, reflectivity);
         gl_FragColor = vec4(color, alpha);
         #include <colorspace_fragment>

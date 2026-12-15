@@ -1,40 +1,11 @@
 import {
-  BackSide,
   type Color,
   DoubleSide,
-  MeshBasicMaterial,
   MeshStandardMaterial,
   type MeshToonMaterial,
   type Texture,
 } from "three";
-import { paintNoiseGLSL } from "./painted-surface";
-
-export const createPanoramaMaterial = (
-  map: Texture,
-  air: Color,
-  city: boolean,
-): MeshBasicMaterial => {
-  const material = new MeshBasicMaterial({
-    map,
-    side: BackSide,
-    fog: false,
-    depthWrite: false,
-    toneMapped: false,
-  });
-  material.onBeforeCompile = (shader): void => {
-    shader.uniforms.uHorizonAir = { value: air };
-    shader.fragmentShader =
-      `uniform vec3 uHorizonAir;\n${shader.fragmentShader}`.replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-float luminance = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
-diffuseColor.rgb = mix(vec3(luminance), diffuseColor.rgb, ${city ? ".78" : ".91"});
-diffuseColor.rgb = mix(diffuseColor.rgb, uHorizonAir, ${city ? ".13" : ".07"});`,
-      );
-  };
-  material.customProgramCacheKey = (): string => `painted-panorama-1:${city}`;
-  return material;
-};
+import { surfaceTexture } from "./painted-surface";
 
 export const createCascadeMaterial = (
   source: MeshStandardMaterial,
@@ -117,9 +88,11 @@ export const finishArenaMaterial = (
   const color =
     kind === "leaf"
       ? `
-    float mottling = paintNoise(vPaintPosition * .85) * .75 + paintNoise(vPaintPosition * 3.4) * .25;
-    float tips = smoothstep(-.15, .85, normalize(vPaintNormal).y);
-    diffuseColor.rgb *= mix(vec3(.70,.87,.90),vec3(1.19,1.12,.79),mottling * .60 + tips * .40);
+    float tips = smoothstep(-.20,.75,normalY);
+    float sun = smoothstep(.40,.73,.66 * pigment + .34 * tips);
+    float fleck = smoothstep(.54,.77,brush.g * .46 + brush.r * .54);
+    diffuseColor.rgb *= mix(vec3(.47,.65,.78),vec3(1.53,1.39,.72),sun);
+    diffuseColor.rgb += vec3(.078,.077,.014) * fleck * (.45 + tips);
   `
       : kind === "rock"
         ? `
@@ -129,49 +102,56 @@ export const finishArenaMaterial = (
       + texture2D(uRockTexture, vPaintPosition.xz * .085).rgb * blend.y
       + texture2D(uRockTexture, vPaintPosition.xy * .085).rgb * blend.z;
     float value = dot(painted, vec3(.2126,.7152,.0722));
-    diffuseColor.rgb *= mix(vec3(.84,.88,1.04), vec3(1.13,1.06,.88), value);
+    diffuseColor.rgb *= mix(vec3(.59,.62,.77),vec3(1.42,1.29,.96),smoothstep(.1,.65,value));
   `
         : kind === "bark"
           ? `
-    float rings = .5 + .5 * sin(vPaintPosition.y * 9. + paintNoise(vPaintPosition * .7) * 2.);
-    diffuseColor.rgb *= mix(vec3(.88,.82,.91), vec3(1.12,1.05,.90), smoothstep(.12,.85,rings));
+    vec2 cut = vec2(vPaintPosition.x + vPaintPosition.z, vPaintPosition.y);
+    if(abs(normalY) > .6) cut = vPaintPosition.xz;
+    float stain = texture2D(uPaint,cut * vec2(.22,.78)).a;
+    float rings = .5 + .5 * sin(cut.y * 31. + stain * 5. + brush.r);
+    float grain = texture2D(uPaint,cut * vec2(.42,1.9)).g;
+    float value = smoothstep(.22,.78,grain * .44 + rings * .3 + stain * .26);
+    diffuseColor.rgb *= mix(vec3(.61,.51,.54),vec3(1.36,1.28,1.10),value);
   `
           : kind === "snow"
             ? `
-    float drift = paintNoise(vPaintPosition * .25);
-    diffuseColor.rgb *= mix(vec3(.79,.85,1.),vec3(1.03,1.,.94),drift);
+    float drift = clamp(pigment * .5 + normalY * .52,0.,1.);
+    diffuseColor.rgb *= mix(vec3(.54,.66,.98),vec3(1.19,1.11,.98),drift);
   `
             : kind === "ice"
               ? `
-    float glacial = paintNoise(vPaintPosition * vec3(.22,.85,.22));
-    diffuseColor.rgb *= mix(vec3(.72,.85,1.05),vec3(1.08,1.05,.98),glacial);
+    float crack = texture2D(uPaint, projection * vec2(.11,.046)).b;
+    diffuseColor.rgb *= mix(vec3(.40,.65,.98),vec3(1.17,1.15,1.),pigment);
+    diffuseColor.rgb += vec3(.08,.13,.14) * crack;
   `
               : kind === "facade"
                 ? `
-    vec3 facadeNormal = normalize(vPaintNormal);
-    vec3 across = normalize(vec3(facadeNormal.z + .0001, 0., -facadeNormal.x));
+    vec3 across = normalize(vec3(vPaintNormal.z + .0001, 0., -vPaintNormal.x));
     vec2 panel = vec2(dot(vPaintPosition, across) * .72, vPaintPosition.y * .86);
     vec2 inside = fract(panel);
     vec2 edge = smoothstep(vec2(.18,.20),vec2(.25,.28),inside)
       * (1. - smoothstep(vec2(.70,.71),vec2(.77,.79),inside));
     float lowerWindows = edge.x * edge.y * (1. - smoothstep(-10.,-7.,vPaintPosition.y));
-    float lit = step(.45,paintHash(vec3(floor(panel),2.)));
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.38,1.44,1.64),lowerWindows * lit * .65);
+    float lit = texture2D(uPaint,floor(panel) * .125).r;
+    diffuseColor.rgb += vec3(.21,.25,.33) * lowerWindows * smoothstep(.4,.8,lit);
   `
                 : kind === "painted-metal"
                   ? `
-    float enamel = paintNoise(vPaintPosition * vec3(.7,2.2,.7));
-    float upward = max(0., normalize(vPaintNormal).y);
-    diffuseColor.rgb *= mix(vec3(.84,.87,1.),vec3(1.10,1.06,.93),enamel * .7 + upward * .3);
+    float wear = texture2D(uPaint, projection.yx * vec2(.35,.86)).g;
+    float enamel = clamp(wear * .54 + pigment * .3 + max(0.,normalY) * .32, 0., 1.);
+    diffuseColor.rgb *= mix(vec3(.61,.66,.86),vec3(1.31,1.20,.97),enamel);
   `
                   : kind === "stone"
                     ? `
-    float wash = paintNoise(vPaintPosition * vec3(.30,.60,.30)) * .8 + paintNoise(vPaintPosition * 2.2) * .2;
-    diffuseColor.rgb *= mix(vec3(.84,.86,1.),vec3(1.11,1.05,.91),wash);
+    float patina = texture2D(uPaint,projection * vec2(.14,.26)).r;
+    float wash = smoothstep(.24,.79,patina * .6 + pigment * .4);
+    diffuseColor.rgb *= mix(vec3(.63,.68,.83),vec3(1.31,1.17,1.02),wash);
   `
                     : "";
   material.onBeforeCompile = (shader): void => {
     shader.uniforms.uWindTime = time;
+    shader.uniforms.uPaint = { value: surfaceTexture() };
     shader.uniforms.uSceneryAir = { value: air };
     if (rockTexture) shader.uniforms.uRockTexture = { value: rockTexture };
     shader.vertexShader =
@@ -192,7 +172,7 @@ export const finishArenaMaterial = (
       );
     shader.fragmentShader =
       `varying vec3 vPaintPosition; varying vec3 vPaintNormal; uniform sampler2D uRockTexture; uniform vec3 uSceneryAir;
-      ${paintNoiseGLSL}\n${shader.fragmentShader}`
+      uniform sampler2D uPaint;\n${shader.fragmentShader}`
         .replace(
           "#include <gradientmap_pars_fragment>",
           `uniform sampler2D gradientMap;
@@ -203,21 +183,49 @@ export const finishArenaMaterial = (
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
+float normalY = normalize(vPaintNormal).y;
+vec2 projection = vPaintPosition.xy + vPaintPosition.z * vec2(-.57,.79);
+vec2 brush = texture2D(uPaint,projection * .43).rg;
+float pigment = texture2D(uPaint,projection * .078).r;
 ${color}
-float paper = paintNoise(vPaintPosition * vec3(2.8, 7., 2.8));
-float pigment = paintNoise(vPaintPosition * .20);
-diffuseColor.rgb *= .965 + paper * .025 + pigment * .045;`,
+diffuseColor.rgb *= .78 + brush.r * .22 + brush.g * .14 + pigment * .08;`,
         )
         .replace(
           "#include <opaque_fragment>",
           `float facing = max(0., dot(normal, normalize(vViewPosition)));
 outgoingLight *= mix(vec3(.80,.85,.98),vec3(1.),smoothstep(.03,.55,facing));
 ${kind === "painted-metal" ? "outgoingLight = mix(outgoingLight, max(outgoingLight, diffuseColor.rgb * vec3(.62,.72,.94)), .36);" : ""}
-float distant = smoothstep(48.,160.,length(vPaintPosition.xz));
-outgoingLight = mix(outgoingLight, uSceneryAir, distant * .20);
+float distant = smoothstep(18.,110.,length(vViewPosition));
+outgoingLight = mix(outgoingLight, uSceneryAir, distant * .23);
 #include <opaque_fragment>`,
         );
   };
   material.customProgramCacheKey = (): string =>
-    `arena-painted-surface-8:${kind}:${wind}`;
+    `arena-painted-surface-9:${kind}:${wind}`;
+};
+
+export const finishGoalSteel = (material: MeshStandardMaterial): void => {
+  material.roughness = 0.39;
+  material.onBeforeCompile = (shader): void => {
+    shader.uniforms.uPaint = { value: surfaceTexture() };
+    shader.vertexShader =
+      `varying vec3 vSteel;\n${shader.vertexShader}`.replace(
+        "#include <begin_vertex>",
+        "#include <begin_vertex>\nvSteel = (modelMatrix * vec4(position, 1.)).xyz;",
+      );
+    shader.fragmentShader =
+      `uniform sampler2D uPaint; varying vec3 vSteel;\n${shader.fragmentShader}`.replace(
+        "#include <opaque_fragment>",
+        `float across = vSteel.y + abs(vSteel.z);
+        float brush = texture2D(uPaint, vec2(vSteel.x * .65, across * 4.)).g;
+        float gleam = texture2D(uPaint, vec2(vSteel.x * .30, .5)).a;
+        float top = smoothstep(.025,.133,vSteel.y);
+        outgoingLight *= .66 + brush * .31 + gleam * .26;
+        outgoingLight += vec3(.095,.11,.12) * smoothstep(.68,.84,gleam) * (.4 + top);
+        float recess = smoothstep(.016,.022,vSteel.y) * (1. - smoothstep(.045,.095,vSteel.y));
+        outgoingLight *= 1. - recess * .55;
+        outgoingLight = mix(outgoingLight, vec3(.68,.81,.86), top * .78);
+        #include <opaque_fragment>`,
+      );
+  };
 };

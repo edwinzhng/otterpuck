@@ -4,7 +4,7 @@ import {
   decodeMessage,
   type ServerMessage,
 } from "../src/multiplayer/protocol";
-import { stringifySnapshot } from "../src/multiplayer/snapshot";
+import { createServerEncoder } from "../src/multiplayer/snapshot";
 import { createBudget, createConnectionLimits, LIMITS } from "./limits";
 import { createDelivery, linkFromEnvironment } from "./link";
 import { createRooms } from "./rooms";
@@ -26,20 +26,7 @@ export const startRoomServer = (options: {
   const latency = options.latency ?? 0;
   const jitter = options.jitter ?? 0;
   const limits = createConnectionLimits();
-  const encoded = new WeakMap<ServerMessage, string>();
-  const encode = (message: ServerMessage): string => {
-    const cached = encoded.get(message);
-    if (cached !== undefined) return cached;
-    const text =
-      message.type === "snapshot" &&
-      message.state &&
-      typeof message.state === "object" &&
-      "wire" in message.state
-        ? stringifySnapshot(message)
-        : JSON.stringify(message);
-    encoded.set(message, text);
-    return text;
-  };
+  const encode = createServerEncoder();
   type SocketData = {
     peer: { send: (message: ServerMessage) => void; close: () => void };
     release: () => void;
@@ -50,6 +37,7 @@ export const startRoomServer = (options: {
     bytes: ReturnType<typeof createBudget>;
     actions: ReturnType<typeof createBudget>;
     invalid: number;
+    compactSnapshots: boolean;
   };
   const server = Bun.serve<SocketData>({
     hostname: options.hostname ?? "0.0.0.0",
@@ -83,6 +71,7 @@ export const startRoomServer = (options: {
         });
       const data: SocketData = {
         ...lease,
+        compactSnapshots: url.searchParams.get("compactSnapshots") === "1",
         inbound: createDelivery(latency, jitter),
         outbound: createDelivery(latency, jitter),
         messages: createBudget(100, 1000),
@@ -104,7 +93,7 @@ export const startRoomServer = (options: {
       open: (socket): void => {
         socket.data.peer = {
           send: (message): void => {
-            const text = encode(message);
+            const text = encode(message, socket.data.compactSnapshots);
             socket.data.outbound((): void => {
               if (
                 socket.readyState === 1 &&

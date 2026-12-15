@@ -71,12 +71,22 @@ test("unchanged files revalidate without downloading and HEAD has no body", asyn
 });
 
 test("content-versioned assets stay in the browser cache", async (): Promise<void> => {
-  const response = await serveAsset(
-    root,
-    new Request("http://localhost/game.js?v=content-hash"),
-  );
-  expect(response.headers.get("Cache-Control")).toBe(
-    "public, max-age=31536000, immutable",
+  for (const path of [
+    "game.js?v=content-hash",
+    "chunk-a1hbs09w.js",
+    "chunk-j7h4lb31.css",
+  ]) {
+    if (!path.includes("?")) await Bun.write(join(root, path), source);
+    const response = await serveAsset(
+      root,
+      new Request(`http://localhost/${path}`),
+    );
+    expect(response.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+  }
+  expect((await serveAsset(root, request())).headers.get("Cache-Control")).toBe(
+    "no-cache",
   );
 });
 

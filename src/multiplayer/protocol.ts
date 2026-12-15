@@ -36,7 +36,11 @@ export const controlsSchema = z.object({
 });
 export const signalSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("offer"), sdp: z.string().max(16000) }),
-  z.object({ type: z.literal("answer"), sdp: z.string().max(16000) }),
+  z.object({
+    type: z.literal("answer"),
+    sdp: z.string().max(16000),
+    compactSnapshots: z.boolean().optional(),
+  }),
   z.object({
     type: z.literal("candidate"),
     candidate: z.string().max(2048),
@@ -153,7 +157,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
   }),
 ]);
 export type ServerMessage = z.infer<typeof serverMessageSchema>;
-const booleanFromWire = (value: unknown): unknown =>
+export const booleanFromWire = (value: unknown): unknown =>
   value === 0 ? false : value === 1 ? true : value;
 const CONTROL_WIRE_FIELDS = [
   "forward",

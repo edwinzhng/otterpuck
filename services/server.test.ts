@@ -53,7 +53,7 @@ test("real WebSocket handshake enforces origins and answers application pings", 
   }
 });
 
-test("idle server wakes for a match and sends decodable compact snapshots", async () => {
+const verifySnapshot = async (compactSnapshots: boolean): Promise<void> => {
   const server = startRoomServer({
     port: 0,
     hostname: "127.0.0.1",
@@ -62,7 +62,9 @@ test("idle server wakes for a match and sends decodable compact snapshots", asyn
   });
   try {
     await new Promise<void>((resolve, reject) => {
-      const socket = new WebSocket(`ws://127.0.0.1:${server.port}/socket`);
+      const url = new URL(`ws://127.0.0.1:${server.port}/socket`);
+      if (compactSnapshots) url.searchParams.set("compactSnapshots", "1");
+      const socket = new WebSocket(url.href);
       const finish = (error?: Error): void => {
         clearTimeout(timeout);
         socket.close();
@@ -100,6 +102,7 @@ test("idle server wakes for a match and sends decodable compact snapshots", asyn
             );
           if (message.type === "snapshot") {
             expect(parseSnapshot(message.state)?.players).toHaveLength(12);
+            expect(String(event.data).includes('"x":')).toBe(!compactSnapshots);
             expect(String(event.data).length).toBeLessThan(16000);
             finish();
           }
@@ -112,4 +115,9 @@ test("idle server wakes for a match and sends decodable compact snapshots", asyn
   } finally {
     await server.stop(true);
   }
-});
+};
+
+test("legacy WebSocket clients receive object vectors", () =>
+  verifySnapshot(false));
+test("WebSocket clients can opt into vector tuples", () =>
+  verifySnapshot(true));

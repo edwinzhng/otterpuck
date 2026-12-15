@@ -4,11 +4,11 @@ export type CharacterRampStop = {
 };
 
 export const characterRampStops: readonly CharacterRampStop[] = [
-  { position: 0, color: [0.36, 0.37, 0.52] },
-  { position: 0.42, color: [0.38, 0.39, 0.54] },
-  { position: 0.52, color: [0.66, 0.68, 0.76] },
-  { position: 0.72, color: [0.68, 0.7, 0.77] },
-  { position: 0.82, color: [1, 0.95, 0.83] },
+  { position: 0, color: [0.21, 0.23, 0.4] },
+  { position: 0.44, color: [0.27, 0.29, 0.46] },
+  { position: 0.49, color: [0.58, 0.58, 0.68] },
+  { position: 0.68, color: [0.68, 0.65, 0.71] },
+  { position: 0.745, color: [1, 0.94, 0.81] },
   { position: 1, color: [1, 0.97, 0.88] },
 ];
 

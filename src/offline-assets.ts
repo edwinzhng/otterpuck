@@ -1,9 +1,8 @@
 import { CHARACTER_SPECIES } from "./characters";
 
+// Bun emits content-hashed copies of the manifest and icons linked from index.html.
+// Only the two icons referenced inside the manifest need explicit cache entries.
 export const offlineShell = [
-  "/manifest.webmanifest",
-  "/favicon.png",
-  "/apple-touch-icon.png",
   "/icons/otterpuck-192.png",
   "/icons/otterpuck-512.png",
 ] as const;

@@ -22,9 +22,7 @@ objects=[o for o in scene.objects if o.type=='MESH']
 for obj in objects:obj.select_set(True)
 bpy.context.view_layer.objects.active=objects[0]
 bpy.ops.object.convert(target='MESH')
-for obj in objects:
-    bpy.ops.object.select_all(action='DESELECT');obj.select_set(True);bpy.context.view_layer.objects.active=obj
-    bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
+bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
 batches={}
 for obj in objects:
     surface=obj.data.materials[0].name

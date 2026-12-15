@@ -3,16 +3,18 @@ import {
   decodeMessage,
   encodeClientMessage,
   type RoomView,
+  type ServerMessage,
   type Signal,
   signalSchema,
 } from "./protocol";
-import { stringifySnapshot } from "./snapshot";
+import { createServerEncoder } from "./snapshot";
 
 type Link = {
   connection: RTCPeerConnection;
   channel?: RTCDataChannel;
   queue: RTCIceCandidateInit[];
   pingAt?: number;
+  compactSnapshots?: boolean;
 };
 export const createPeers = (
   self: string,
@@ -24,11 +26,12 @@ export const createPeers = (
   sync: (room: RoomView) => void;
   signal: (from: string, signal: Signal) => Promise<void>;
   send: (to: string, data: ClientMessage) => void;
-  broadcast: (data: unknown) => void;
+  broadcast: (data: ServerMessage) => void;
   close: () => void;
   ping: (to: string) => void;
 } => {
   const links = new Map<string, Link>();
+  const encode = createServerEncoder();
   let room: RoomView | undefined;
   const bind = (id: string, link: Link, channel: RTCDataChannel): void => {
     let windowAt = performance.now();
@@ -167,8 +170,13 @@ export const createPeers = (
         );
         const description = link.connection.localDescription;
         if (description?.sdp)
-          sendSignal(from, { type: "answer", sdp: description.sdp });
+          sendSignal(from, {
+            type: "answer",
+            sdp: description.sdp,
+            compactSnapshots: true,
+          });
       } else if (signal.type === "answer" && link) {
+        link.compactSnapshots = signal.compactSnapshots;
         await link.connection.setRemoteDescription({
           type: "answer",
           sdp: signal.sdp,
@@ -194,13 +202,12 @@ export const createPeers = (
         channel.send(encodeClientMessage(data));
     },
     broadcast: (data): void => {
-      const text = stringifySnapshot(data);
       for (const link of links.values())
         if (
           link.channel?.readyState === "open" &&
           link.channel.bufferedAmount < 128000
         )
-          link.channel.send(text);
+          link.channel.send(encode(data, link.compactSnapshots));
     },
     close: (): void => {
       for (const link of links.values()) link.connection.close();

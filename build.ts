@@ -1,5 +1,6 @@
 import { cp, mkdir, rm } from "node:fs/promises";
-import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants, gzipSync } from "node:zlib";
 
 import { regionsSchema } from "./src/multiplayer/regions";
 import { assetVersions, buildOfflineWorker } from "./src/offline-build";
@@ -42,24 +43,35 @@ await Bun.write(
   "dist/multiplayer.json",
   JSON.stringify(regionsSchema.parse(regions)),
 );
-await buildOfflineWorker(build.outputs.map((output): string => output.path));
-for await (const path of new Bun.Glob("**/*.{html,js,css,glb,json,svg}").scan(
-  "dist",
-)) {
+await buildOfflineWorker(
+  build.outputs.map((output): string => output.path),
+  versions,
+);
+
+const brotli = promisify(brotliCompress);
+const precompress = async (path: string): Promise<void> => {
   const file = Bun.file(`dist/${path}`);
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes.length < 1024) continue;
+  if (bytes.length < 1024) return;
   for (const [suffix, compressed] of [
     [
       "br",
-      brotliCompressSync(bytes, {
-        params: { [constants.BROTLI_PARAM_QUALITY]: 6 },
+      await brotli(bytes, {
+        params: { [constants.BROTLI_PARAM_QUALITY]: 10 },
       }),
     ],
-    ["gz", gzipSync(bytes, { level: 6 })],
+    ["gz", gzipSync(bytes, { level: 9 })],
   ] as const) {
     if (compressed.length < bytes.length * 0.95)
       await Bun.write(`dist/${path}.${suffix}`, compressed);
   }
-}
+};
+// Bound the number of simultaneous Brotli buffers on small self-hosted builders.
+const files = new Bun.Glob("**/*.{html,js,css,glb,json,svg,wav}").scanSync(
+  "dist",
+);
+const compressBatch = async (): Promise<void> => {
+  for (const path of files) await precompress(path);
+};
+await Promise.all(Array.from({ length: 4 }, compressBatch));
 console.info("Production build ready in dist/");

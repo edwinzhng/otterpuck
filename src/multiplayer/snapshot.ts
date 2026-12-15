@@ -3,18 +3,22 @@ import { z } from "zod";
 import { CHARACTER_SPECIES } from "../characters";
 import { teamSize } from "../positions";
 import type { Simulation } from "../types";
+import { booleanFromWire, type ServerMessage } from "./protocol";
 
 const n = z.number().finite();
-const vector = z
-  .object({ x: n, y: n, z: n })
-  .transform((v) => new Vector3(v.x, v.y, v.z));
+const flag = z.preprocess(booleanFromWire, z.boolean());
+const vector = z.preprocess(
+  (v) =>
+    Array.isArray(v) && v.length === 3 ? { x: v[0], y: v[1], z: v[2] } : v,
+  z.object({ x: n, y: n, z: n }).transform((v) => new Vector3(v.x, v.y, v.z)),
+);
 const quaternion = z.tuple([n, n, n, n]).transform((v) => new Quaternion(...v));
 const playerFields = z.object({
   species: z.enum(CHARACTER_SPECIES),
   id: n,
   team: z.union([z.literal(0), z.literal(1)]),
   slot: n,
-  human: z.boolean(),
+  human: flag,
   handedness: z.enum(["left", "right"]),
   position: vector,
   previous: vector,
@@ -22,7 +26,7 @@ const playerFields = z.object({
   previousBodyPitch: n,
   dummyBurstUntil: n,
   autoDummyUntil: n.default(0),
-  autoDummyLocked: z.boolean().default(false),
+  autoDummyLocked: flag.default(false),
   velocity: vector,
   yaw: n,
   aimYaw: n.optional(),
@@ -36,15 +40,15 @@ const playerFields = z.object({
   role: z.string().max(120),
   target: vector,
   formationTarget: vector,
-  wantDown: z.boolean(),
+  wantDown: flag,
   cycleUntil: n,
-  sprint: z.boolean(),
+  sprint: flag,
   kick: n,
   kickPhase: n,
   bodyPitch: n,
   bodyRoll: n,
-  wallReady: z.boolean(),
-  handling: z.boolean(),
+  wallReady: flag,
+  handling: flag,
   curl: n,
   curlTurnSpeed: n,
   turnRate: n,
@@ -65,7 +69,7 @@ const playerFields = z.object({
   grab: z.object({ elapsed: n, target: vector }).optional(),
   knockdownTime: n,
   knockdownCooldown: n,
-  knockdownAttempted: z.boolean(),
+  knockdownAttempted: flag,
   knockdownTarget: vector,
   curlBlockedUntil: n,
   stickOffset: vector,
@@ -79,20 +83,20 @@ const playerFields = z.object({
   bladeRotation: n,
   bladeFace: n,
   bladeTilt: n,
-  backhand: z.boolean(),
+  backhand: flag,
   shotTime: n,
-  charging: z.boolean(),
+  charging: flag,
   charge: n,
   shotDraw: n,
   shotPower: n,
   shotLoft: n,
-  shotFired: z.boolean(),
+  shotFired: flag,
   shotDirection: vector,
   shotOrigin: vector.optional(),
   shotStartPosition: vector,
   shotGrip: vector,
   cooldown: n,
-  emergency: z.boolean(),
+  emergency: flag,
 });
 const playerSchema = playerFields.transform((p) => ({
   ...p,
@@ -144,7 +148,7 @@ export const snapshotSchema = z.object({
   ruleset: z.enum(["alternative", "original"]),
   physics: z.object({ drag: n, lift: n }),
   playground: z.object({
-    slowMotion: z.boolean(),
+    slowMotion: flag,
     camera: z.enum(["first-person", "side"]),
     trace: z.array(vector).max(180),
     distance: n,
@@ -174,7 +178,7 @@ export const snapshotSchema = z.object({
       z.object({ phase: z.literal("strike"), elapsed: n }),
     ])
     .optional(),
-  finished: z.boolean(),
+  finished: flag,
   mode: z.literal("match"),
   backLeads: z.tuple([n, n]),
   puckChasers: z.tuple([optionalId, optionalId]),
@@ -219,22 +223,21 @@ export const packSnapshot = (state: Simulation): object => ({
   players: state.players.map((player) => packRecord(player, playerKeys)),
   puck: packRecord(state.puck, puckKeys),
 });
+// Check record widths here. The roster schema validates each field after unpacking.
+const recordOfWidth = (width: number) =>
+  z.custom<unknown[]>((v) => Array.isArray(v) && v.length === width);
 const packedSchema = z.object({
   wire: z.literal(1),
-  state: z.array(z.unknown()).length(stateKeys.length),
-  players: z
-    .array(z.array(z.unknown()).length(playerKeys.length))
-    .min(4)
-    .max(12),
-  puck: z.array(z.unknown()).length(puckKeys.length),
+  state: recordOfWidth(stateKeys.length),
+  players: z.array(recordOfWidth(playerKeys.length)).min(4).max(12),
+  puck: recordOfWidth(puckKeys.length),
 });
-const unpackRecord = (values: unknown[], keys: readonly string[]): object =>
-  Object.fromEntries(
-    keys.map((key, index) => [
-      key,
-      values[index] === null ? undefined : values[index],
-    ]),
-  );
+const unpackRecord = (values: unknown[], keys: readonly string[]): object => {
+  const result: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i++)
+    result[keys[i]] = values[i] ?? undefined;
+  return result;
+};
 const unpackSnapshot = (value: unknown): unknown => {
   const packed = packedSchema.safeParse(value);
   if (!packed.success) return value;
@@ -246,9 +249,40 @@ const unpackSnapshot = (value: unknown): unknown => {
     puck: unpackRecord(packed.data.puck, puckKeys),
   };
 };
-export const stringifySnapshot = (value: unknown): string =>
-  JSON.stringify(value, (_key, item: unknown): unknown =>
-    typeof item === "number" && Math.abs(item) < 1e6
-      ? Math.round(item * 10000) / 10000
-      : item,
-  );
+export const stringifySnapshot = (
+  value: unknown,
+  compactSnapshots = false,
+): string =>
+  JSON.stringify(value, (_key, item: unknown): unknown => {
+    if (typeof item === "number" && Math.abs(item) < 1e6)
+      return Math.round(item * 10000) / 10000;
+    if (compactSnapshots) {
+      if (typeof item === "boolean") return Number(item);
+      if (item instanceof Vector3) return item.toArray();
+    }
+    return item;
+  });
+
+// A broadcast shares one message across recipients. Encode each requested
+// format once and keep reconnect checkpoints at full precision.
+export const createServerEncoder = (): ((
+  message: ServerMessage,
+  compactSnapshots?: boolean,
+) => string) => {
+  const legacy = new WeakMap<ServerMessage, string>();
+  const compact = new WeakMap<ServerMessage, string>();
+  return (message, compactSnapshots = false): string => {
+    const cache = compactSnapshots ? compact : legacy;
+    const cached = cache.get(message);
+    if (cached !== undefined) return cached;
+    const text =
+      message.type === "snapshot" &&
+      message.state &&
+      typeof message.state === "object" &&
+      "wire" in message.state
+        ? stringifySnapshot(message, compactSnapshots)
+        : JSON.stringify(message);
+    cache.set(message, text);
+    return text;
+  };
+};

@@ -15,23 +15,22 @@ import {
   RepeatWrapping,
   RGBAFormat,
   ShaderMaterial,
-  SphereGeometry,
   SRGBColorSpace,
   type Texture,
   TextureLoader,
-  UVMapping,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import type { ArenaId } from "./arena-catalog";
 import {
   createCascadeMaterial,
-  createPanoramaMaterial,
   finishArenaMaterial,
+  finishGoalSteel,
 } from "./arena-materials";
 import { createPoolSurface } from "./arena-surfaces";
 import { assetUrl } from "./asset-url";
 import { sampleCharacterRamp } from "./character-look";
 import { createOceanSurface } from "./ocean";
+import { createPaintedSky } from "./painted-sky";
 
 export { ARENA_IDS, type ArenaId } from "./arena-catalog";
 
@@ -49,16 +48,64 @@ export type ArenaView = {
 
 const atmosphere: Record<
   ArenaId,
-  { sun: number; ground: number; air: number; fog: number }
+  { glaze: number; sun: number; ground: number; air: number; fog: number }
 > = {
-  tropical: { sun: 0xffedcf, ground: 0xa3bcc8, air: 0xb7e5df, fog: 0x48b7bd },
-  city: { sun: 0xffd0a5, ground: 0x425672, air: 0x465578, fog: 0x327d9c },
-  alpine: { sun: 0xffefdc, ground: 0xbacfe8, air: 0xc3daed, fog: 0x4bafc6 },
-  forest: { sun: 0xffdeb3, ground: 0x779282, air: 0xc1d2c2, fog: 0x3faeae },
-  ruins: { sun: 0xfff3d6, ground: 0x7c9e87, air: 0xaad6cf, fog: 0x3aafba },
-  desert: { sun: 0xffd1a1, ground: 0xd2ad91, air: 0xeac5b2, fog: 0x43b5c7 },
-  glacier: { sun: 0xfff1df, ground: 0x8a9bc7, air: 0xa2bfdb, fog: 0x319fbc },
-  terminal: { sun: 0xffd0a5, ground: 0x707c93, air: 0xccadc1, fog: 0x339fac },
+  tropical: {
+    glaze: 0x51bedd,
+    sun: 0xffedcf,
+    ground: 0xa3bcc8,
+    air: 0xb7e5df,
+    fog: 0x48b7bd,
+  },
+  city: {
+    glaze: 0x316594,
+    sun: 0xffd0a5,
+    ground: 0x425672,
+    air: 0x465578,
+    fog: 0x327d9c,
+  },
+  alpine: {
+    glaze: 0x65b3d4,
+    sun: 0xffefdc,
+    ground: 0xbacfe8,
+    air: 0xc3daed,
+    fog: 0x4bafc6,
+  },
+  forest: {
+    glaze: 0x50bcb9,
+    sun: 0xffdeb3,
+    ground: 0x779282,
+    air: 0xc1d2c2,
+    fog: 0x3faeae,
+  },
+  ruins: {
+    glaze: 0x41b5bf,
+    sun: 0xfff3d6,
+    ground: 0x7c9e87,
+    air: 0xaad6cf,
+    fog: 0x3aafba,
+  },
+  desert: {
+    glaze: 0x67c6c8,
+    sun: 0xffd1a1,
+    ground: 0xd2ad91,
+    air: 0xeac5b2,
+    fog: 0x43b5c7,
+  },
+  glacier: {
+    glaze: 0x68b0e0,
+    sun: 0xfff1df,
+    ground: 0x8a9bc7,
+    air: 0xa2bfdb,
+    fog: 0x319fbc,
+  },
+  terminal: {
+    glaze: 0x54afd1,
+    sun: 0xffd0a5,
+    ground: 0x707c93,
+    air: 0xccadc1,
+    fog: 0x339fac,
+  },
 };
 
 export const loadArena = async (id: ArenaId): Promise<ArenaView> => {
@@ -84,6 +131,7 @@ export const loadArena = async (id: ArenaId): Promise<ArenaView> => {
   const air = new Color(palette.air);
   sky.colorSpace = SRGBColorSpace;
   sky.mapping = EquirectangularReflectionMapping;
+  sky.wrapS = RepeatWrapping;
   const ramp = new DataTexture(
     Uint8Array.from(
       Array.from({ length: 128 }, (_, index): number[] => [
@@ -132,7 +180,11 @@ export const loadArena = async (id: ArenaId): Promise<ArenaView> => {
                   toneMapped: false,
                 })
               : source.name === "Pool floor" || source.name === "Pool wall"
-                ? createPoolSurface(city, source.name === "Pool wall")
+                ? createPoolSurface(
+                    city,
+                    source.name === "Pool wall",
+                    palette.glaze,
+                  )
                 : source instanceof MeshStandardMaterial &&
                     (source.metalness < 0.1 || !source.name.startsWith("Goal "))
                   ? new MeshToonMaterial({
@@ -149,10 +201,18 @@ export const loadArena = async (id: ArenaId): Promise<ArenaView> => {
       if (result instanceof ShaderMaterial) shaders.push(result);
       if (result instanceof MeshStandardMaterial) {
         result.envMapIntensity = 0.55;
+        if (source.name.startsWith("Goal ")) finishGoalSteel(result);
         result.side = DoubleSide;
       }
-      if (result instanceof MeshToonMaterial)
-        finishArenaMaterial(result, wind, time, air, rockTexture);
+      if (result instanceof MeshToonMaterial) {
+        if (source.name.startsWith("Pool marking")) {
+          result.color.set(0xfff5d7);
+          result.emissive.set(0x64593e);
+        } else if (source.name.startsWith("Goal accent")) {
+          result.color.set(0xd9e7ef);
+          result.emissive.set(0x36454e);
+        } else finishArenaMaterial(result, wind, time, air, rockTexture);
+      }
       converted.set(key, result);
       return result;
     };
@@ -164,19 +224,7 @@ export const loadArena = async (id: ArenaId): Promise<ArenaView> => {
   const root = new Group();
   root.name = `Arena ${id}`;
   root.add(gltf.scene);
-  const backdrop = sky.clone();
-  backdrop.mapping = UVMapping;
-  backdrop.wrapS = RepeatWrapping;
-  backdrop.repeat.x = city ? 2 : 1;
-  backdrop.repeat.y = city ? 2 : 1;
-  backdrop.offset.y = city ? -0.61 : 0;
-  const horizon = new Mesh(
-    new SphereGeometry(600, 64, 32),
-    createPanoramaMaterial(backdrop, air, city),
-  );
-  horizon.name = "Distant panorama";
-  horizon.renderOrder = -100;
-  root.add(horizon);
+  root.add(createPaintedSky(sky, air, id));
   root.add(
     new HemisphereLight(
       city ? 0xb9dafa : 0xdff5ff,
@@ -198,8 +246,8 @@ export const loadArena = async (id: ArenaId): Promise<ArenaView> => {
   });
   sun.shadow.normalBias = 0.035;
   sun.shadow.bias = -0.00025;
-  sun.shadow.radius = 5;
-  sun.shadow.intensity = city ? 0.32 : 0.34;
+  sun.shadow.radius = 3;
+  sun.shadow.intensity = city ? 0.36 : 0.54;
   root.add(sun);
   const fill = new DirectionalLight(
     city ? 0xec7bbb : 0xaeeaff,
@@ -225,11 +273,6 @@ export const disposeArena = (arena: ArenaView): void => {
   arena.root.traverse((object): void => {
     if (object instanceof DirectionalLight) object.shadow.dispose();
     if (!(object instanceof Mesh)) return;
-    if (
-      object.name === "Distant panorama" &&
-      object.material instanceof MeshBasicMaterial
-    )
-      object.material.map?.dispose();
     object.geometry.dispose();
     for (const material of Array.isArray(object.material)
       ? object.material

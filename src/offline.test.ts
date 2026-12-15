@@ -1,14 +1,12 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 
-const assets = [{ url: "/", integrity: "sha256-shell", version: "shell" }];
-const runtimeAssets = [
-  {
-    url: "/models/arenas/city.glb",
-    integrity: "sha256-city",
-    version: "city",
-  },
+const assets = [
+  { url: "/", integrity: "sha256-shell", bundled: false },
+  { url: "/chunk-abc123.js", integrity: "sha256-js", bundled: true },
 ];
+const runtimeAssets = { "/models/arenas/city.glb": "city" };
+const city = "https://game.test/models/arenas/city.glb?v=city";
 const build = await Bun.build({
   entrypoints: ["src/offline-worker.ts"],
   target: "browser",
@@ -27,7 +25,10 @@ type WorkerEvent = {
   waitUntil: (work: Promise<void>) => void;
   respondWith: (response: Promise<Response>) => void;
 };
-const createWorker = (failInstall = false) => {
+const createWorker = (
+  failInstall = false,
+  beforeWrite?: () => Promise<void>,
+) => {
   const handlers = new Map<string, (event: WorkerEvent) => void>();
   const stores = new Map<string, Map<string, string>>([
     ["otterpuck-shell-old", new Map([["/", "old-shell"]])],
@@ -37,6 +38,7 @@ const createWorker = (failInstall = false) => {
   const requests: Request[] = [];
   const requestOptions: RequestInit[] = [];
   const network: string[] = [];
+  const background: Promise<void>[] = [];
   let skipped = false;
   let claimed = false;
   class WorkerRequest extends Request {
@@ -100,6 +102,7 @@ const createWorker = (failInstall = false) => {
             return store.has(path) ? new Response(store.get(path)) : undefined;
           },
           put: async (request: Request, response: Response): Promise<void> => {
+            await beforeWrite?.();
             const url = new URL(request.url);
             store.set(`${url.pathname}${url.search}`, await response.text());
           },
@@ -115,13 +118,15 @@ const createWorker = (failInstall = false) => {
     name: string,
     url = "https://game.test/",
     method = "GET",
+    headers?: HeadersInit,
   ): Promise<Response | undefined> => {
     let work: Promise<void> | undefined;
     let response: Promise<Response> | undefined;
     handlers.get(name)?.({
-      request: new Request(url, { method }),
+      request: new Request(url, { method, headers }),
       waitUntil: (promise): void => {
-        work = promise;
+        if (name === "fetch") background.push(promise);
+        else work = promise;
       },
       respondWith: (promise): void => {
         response = promise;
@@ -135,6 +140,7 @@ const createWorker = (failInstall = false) => {
     requests,
     requestOptions,
     network,
+    background,
     skipped: (): boolean => skipped,
     claimed: (): boolean => claimed,
     dispatch,
@@ -149,11 +155,10 @@ test("offline installation validates content and leaves the active version intac
   expect(worker.requestOptions.map((options) => options.integrity)).toEqual(
     assets.map((asset): string => asset.integrity),
   );
-  expect(
-    worker.requestOptions.every(
-      (options): boolean => options.cache === "reload",
-    ),
-  ).toBe(true);
+  expect(worker.requestOptions.map((options) => options.cache)).toEqual([
+    "no-cache",
+    "force-cache",
+  ]);
   await worker.dispatch("activate");
   expect(worker.claimed()).toBe(true);
   expect(worker.stores.has("otterpuck-shell-old")).toBe(false);
@@ -183,8 +188,8 @@ test("offline navigation is precached and large assets cache only after use", as
       await worker.dispatch("fetch", "https://game.test/index.html")
     )?.text(),
   ).toBe("cached:/");
-  const city = "https://game.test/models/arenas/city.glb?v=city";
   expect(await (await worker.dispatch("fetch", city))?.text()).toBe("network");
+  await Promise.all(worker.background);
   expect(await (await worker.dispatch("fetch", city))?.text()).toBe("network");
   expect(worker.network).toEqual([city]);
   expect(await worker.dispatch("fetch", "https://other.test/")).toBeUndefined();
@@ -194,4 +199,37 @@ test("offline navigation is precached and large assets cache only after use", as
   expect(
     await worker.dispatch("fetch", "https://game.test/sw.js"),
   ).toBeUndefined();
+});
+
+test("a slow model cache does not hold up play and a failed write can retry", async (): Promise<void> => {
+  const pending = Promise.withResolvers<void>();
+  const worker = createWorker(false, () => pending.promise);
+  const response = await worker.dispatch("fetch", city);
+  expect(await response?.text()).toBe("network");
+  expect(worker.background.length).toBe(1);
+  pending.reject(new Error("Cache storage full"));
+  await Promise.all(worker.background);
+  expect(await (await worker.dispatch("fetch", city))?.text()).toBe("network");
+  await Promise.all(worker.background);
+  expect(worker.network).toEqual([city, city]);
+});
+
+test("the offline cache only handles complete, current asset URLs", async (): Promise<void> => {
+  const worker = createWorker();
+  const current = "/models/arenas/city.glb?v=city";
+  const entries = new Map([
+    [current, "cached city"],
+    [`${current}-old`, "old city"],
+  ]);
+  worker.stores.set("otterpuck-assets-v1", entries);
+  await worker.dispatch("activate");
+  expect([...entries.keys()]).toEqual([current]);
+  expect(await (await worker.dispatch("fetch", city))?.text()).toBe(
+    "cached city",
+  );
+  expect(await worker.dispatch("fetch", `${city}-old`)).toBeUndefined();
+  expect(
+    await worker.dispatch("fetch", city, "GET", { Range: "bytes=0-1023" }),
+  ).toBeUndefined();
+  expect(worker.network).toEqual([]);
 });

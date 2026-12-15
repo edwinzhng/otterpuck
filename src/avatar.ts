@@ -1,7 +1,6 @@
 import {
   type AnimationClip,
   Bone,
-  Group,
   Matrix3,
   Matrix4,
   Mesh,
@@ -10,6 +9,8 @@ import {
   Vector3,
 } from "three";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import { createCharacterModel } from "./character-assets";
+import { isGlove } from "./character-style";
 import {
   createFinClearance,
   type FinClearance,
@@ -19,9 +20,14 @@ import {
   createFirstPersonArms,
   type FirstPersonArm,
 } from "./first-person-arms";
-import { createSwimMotion, type SwimMotion, updateSwimMotion } from "./motion";
-import { shareCharacterSkeleton } from "./skeletons";
-import { STICK_GRIP } from "./stick";
+import {
+  createSwimMotion,
+  easeMinimum,
+  type SwimMotion,
+  updateSwimMotion,
+} from "./motion";
+import { SwimmerRoot, shareCharacterSkeleton } from "./skeletons";
+import { STICK_GRIP, smoothMotion } from "./stick";
 import { clamp, FLOOR_HEIGHT, type Player } from "./types";
 
 type Arm = {
@@ -32,13 +38,11 @@ type Arm = {
   lowerLength: number;
   lowerPosition: Vector3;
   pawPosition: Vector3;
-  upperRotation: Quaternion;
-  lowerRotation: Quaternion;
-  pawRotation: Quaternion;
+  restShoulder: Vector3;
   bendDirection: Vector3;
 };
 export type Avatar = {
-  root: Group;
+  root: SwimmerRoot;
   model: Object3D;
   bones: Map<string, Bone>;
   arms: Map<string, Arm>;
@@ -53,9 +57,12 @@ export type Avatar = {
 export const createAvatar = (
   template: Object3D,
   clips: AnimationClip[],
+  appearance?: Pick<Player, "species" | "team">,
 ): Avatar => {
-  const root = new Group();
-  const model = clone(template);
+  const root = new SwimmerRoot();
+  const model = appearance
+    ? createCharacterModel(template, appearance.species, appearance.team)
+    : clone(template);
   shareCharacterSkeleton(model);
   root.add(model);
   root.updateMatrixWorld(true);
@@ -96,9 +103,7 @@ export const createAvatar = (
           .distanceTo(paw.getWorldPosition(new Vector3())),
         lowerPosition: lower.position.clone(),
         pawPosition: paw.position.clone(),
-        upperRotation: upper.quaternion.clone(),
-        lowerRotation: lower.quaternion.clone(),
-        pawRotation: paw.quaternion.clone(),
+        restShoulder: start,
         bendDirection,
       });
     }
@@ -109,7 +114,7 @@ export const createAvatar = (
     bones,
     arms,
     motion: createSwimMotion(model, clips),
-    finClearance: createFinClearance(model, bones),
+    finClearance: createFinClearance(template, bones),
     firstPersonArms: createFirstPersonArms(model),
     visibility: "",
     maxArmStretch,
@@ -133,7 +138,11 @@ const gripTarget = new Vector3();
 const gripDelta = new Vector3();
 const gripShoulder = new Vector3();
 const gripOffset = new Vector3();
+const freeShoulder = new Vector3();
+const freeRest = new Vector3();
 const freeTarget = new Vector3();
+const chestUp = new Vector3(0, 0, 1);
+const elbowLift = new Vector3();
 
 const aimBone = (bone: Bone, direction: Vector3): void => {
   if (!bone.parent) return;
@@ -144,18 +153,18 @@ const aimBone = (bone: Bone, direction: Vector3): void => {
   bone.quaternion.premultiply(
     aimRotation.setFromUnitVectors(current, localDirection),
   );
-  bone.updateMatrixWorld(true);
 };
 
-const reach = (arm: Arm, target: Vector3): void => {
+const reach = (arm: Arm, target: Vector3, floorReach = 0): void => {
   const parent = arm.upper.parent;
   if (!parent) return;
-  const start = arm.upper.getWorldPosition(reachStart);
+  const start = reachStart.setFromMatrixPosition(arm.upper.matrixWorld);
   const delta = reachDelta.copy(target).sub(start);
-  const stretch = Math.max(
-    1,
-    delta.length() / ((arm.upperLength + arm.lowerLength) * 0.995),
-  );
+  const extension =
+    delta.length() /
+    ((arm.upperLength + arm.lowerLength) * (0.995 - floorReach * 0.021));
+  // Ease through full extension so the elbow does not snap straight at the reach limit.
+  const stretch = easeMinimum(extension, 1, 0.18);
   const upperLength = arm.upperLength * stretch;
   const lowerLength = arm.lowerLength * stretch;
   const distance = clamp(
@@ -166,9 +175,12 @@ const reach = (arm: Arm, target: Vector3): void => {
   const direction = delta.normalize();
   const pole = reachPole
     .copy(arm.bendDirection)
-    .transformDirection(parent.matrixWorld)
-    .projectOnPlane(direction)
-    .normalize();
+    .transformDirection(parent.matrixWorld);
+  if (floorReach && parent.parent) {
+    elbowLift.copy(chestUp).transformDirection(parent.parent.matrixWorld);
+    pole.addScaledVector(elbowLift, floorReach * 0.58);
+  }
+  pole.projectOnPlane(direction).normalize();
   const along =
     (upperLength ** 2 - lowerLength ** 2 + distance ** 2) / (2 * distance);
   const elbow = reachElbow
@@ -181,6 +193,7 @@ const reach = (arm: Arm, target: Vector3): void => {
   const end = reachEnd.copy(start).addScaledVector(direction, distance);
   arm.upper.scale.y = stretch;
   aimBone(arm.upper, reachDirection.copy(elbow).sub(start));
+  arm.upper.updateWorldMatrix(false, false);
   aimBone(arm.lower, reachDirection.copy(end).sub(elbow));
   if (arm.lower.parent) {
     const inheritedScale = reachScale
@@ -189,9 +202,12 @@ const reach = (arm: Arm, target: Vector3): void => {
       .applyMatrix3(reachMatrix.setFromMatrix4(arm.lower.parent.matrixWorld))
       .length();
     arm.lower.scale.y = stretch / inheritedScale;
-    arm.lower.updateMatrixWorld(true);
+    arm.lower.updateWorldMatrix(false, false);
   }
-  if (arm.paw.parent) arm.paw.position.copy(arm.paw.parent.worldToLocal(end));
+  if (arm.paw.parent)
+    arm.paw.position
+      .copy(end)
+      .applyMatrix4(aimInverse.copy(arm.paw.parent.matrixWorld).invert());
   arm.paw.updateMatrixWorld(true);
 };
 
@@ -214,9 +230,6 @@ export const poseAvatar = (
     arm.lower.scale.set(1, 1, 1);
     arm.lower.position.copy(arm.lowerPosition);
     arm.paw.position.copy(arm.pawPosition);
-    arm.upper.quaternion.copy(arm.upperRotation);
-    arm.lower.quaternion.copy(arm.lowerRotation);
-    arm.paw.quaternion.copy(arm.pawRotation);
   }
   updateSwimMotion(motion, bones, player, time);
   const floorApproach = 1 - clamp((root.position.y - FLOOR_HEIGHT) / 0.4, 0, 1);
@@ -245,27 +258,37 @@ export const poseAvatar = (
   if (avatar.visibility !== visibility) {
     model.traverse((object): void => {
       if (!(object instanceof Mesh)) return;
-      const equipment = /^GripPaw([LR])(?:Mitten|Cuff)$/.exec(object.name);
-      if (object.name.startsWith("FirstPersonArm")) {
-        object.visible = firstPerson && object.name === `FirstPersonArm${side}`;
-      } else
-        object.visible = equipment
-          ? equipment.at(1) === side && !object.name.endsWith("Cuff")
-          : !firstPerson;
+      object.visible = firstPerson
+        ? object.name === `FirstPersonArm${side}`
+        : !object.name.startsWith("FirstPersonArm") && !isGlove(object.name);
     });
     avatar.visibility = visibility;
   }
-  root.updateMatrixWorld(true);
   const arm = avatar.arms.get(side);
   if (!arm) return;
+  // Lead with the clavicle on long, flat reaches so the elbow can stay bent above the tiles.
+  const floorReach = Number.isFinite(avatar.maxArmStretch) ? 0 : bottom;
+  if (floorReach && arm.upper.parent) {
+    arm.upper.parent.quaternion.premultiply(
+      aimRotation.setFromAxisAngle(
+        chestUp,
+        (side === "R" ? 1 : -1) * 0.58 * floorReach,
+      ),
+    );
+  }
   const target = stick
     .localToWorld(gripTarget.copy(STICK_GRIP))
-    .add(gripOffset.set(0, 0.03, 0).applyQuaternion(stick.quaternion));
+    .add(
+      gripOffset
+        .set(0, avatar.firstPersonArms.get(side)?.gripHeight ?? 0.03, 0)
+        .applyQuaternion(stick.quaternion),
+    );
   const delta = gripDelta
     .copy(target)
     .sub(arm.upper.getWorldPosition(gripShoulder));
   const maximumReach =
-    (arm.upperLength + arm.lowerLength) * Math.min(3, avatar.maxArmStretch);
+    (arm.upperLength + arm.lowerLength) *
+    Math.min(3 - 0.42 * floorReach, avatar.maxArmStretch);
   const horizontalReach = Math.sqrt(
     Math.max(0.001, maximumReach ** 2 - delta.y ** 2),
   );
@@ -274,33 +297,50 @@ export const poseAvatar = (
     root.position.add(
       delta.setY(0).multiplyScalar(1 - horizontalReach / horizontalDistance),
     );
-    root.updateMatrixWorld(true);
+    delta.copy(target).sub(arm.upper.getWorldPosition(gripShoulder));
   }
   // Compact characters follow the authoritative grip with their body, not elongated arms.
-  gripOffset.copy(target).sub(arm.upper.getWorldPosition(gripShoulder));
+  const gripDistance = delta.length();
   const naturalReach =
     (arm.upperLength + arm.lowerLength) * 0.995 * avatar.maxArmStretch;
-  if (gripOffset.length() > naturalReach) {
+  if (gripDistance > naturalReach) {
     root.position.addScaledVector(
-      gripOffset,
-      (1 - naturalReach / gripOffset.length()) * (1 - floorApproach),
+      delta,
+      (1 - naturalReach / gripDistance) * (1 - floorApproach),
     );
-    root.updateMatrixWorld(true);
   }
+  // The paw can cross under the jaw on a dummy or a turning dive.
+  // Raise the swimmer over the fixed grip, tapering clearance away from the chin.
+  const head = bones.get("head");
+  if (head && floorApproach > 0) {
+    const gap = head.localToWorld(gripDelta.set(0, 0.06, 0)).sub(target);
+    const lift = 0.17 - gap.y - 3.4 * (gap.x * gap.x + gap.z * gap.z);
+    if (lift > 0) {
+      root.position.y += Math.min(0.1, lift) * floorApproach;
+    }
+  }
+  // Until the body settles only the shoulder and head chains need world transforms.
+  root.updatePose();
   keepFinsAboveFloor(avatar.finClearance, viewYaw);
-  reach(arm, target);
+  reach(arm, target, floorReach);
   const freeArm = avatar.arms.get(side === "R" ? "L" : "R");
   if (freeArm) {
-    const phase = motion.phase * Math.PI * 2;
-    const activity = clamp(motion.speed / 1.3, 0, 1);
-    model.localToWorld(
-      freeTarget.set(
-        side === "R" ? -0.15 : 0.15,
-        -0.05 + Math.sin(phase - 0.8) * 0.006 * activity,
-        -0.18 + Math.sin(phase) * 0.008 * activity,
-      ),
-    );
-    freeTarget.y = Math.max(0.055, freeTarget.y);
+    const stroke = motion.phase * Math.PI * 2;
+    const phase = stroke + Math.sin(stroke) * 0.18;
+    const scull = 0.22 + 0.78 * smoothMotion(motion.effort);
+    freeTarget
+      .set(
+        (side === "R" ? -1 : 1) * (0.15 + Math.cos(phase) * 0.017 * scull),
+        -0.05 + Math.sin(phase - 0.8) * 0.012 * scull,
+        -0.18 + Math.sin(phase) * 0.018 * scull,
+      )
+      .applyMatrix4(model.matrixWorld);
+    // Share the shoulder roll, but keep the paw steady as the chest pitches into a dive.
+    const follow = 0.35 * (1 - upWeight - downWeight);
+    freeShoulder.setFromMatrixPosition(freeArm.upper.matrixWorld);
+    freeRest.copy(freeArm.restShoulder).applyMatrix4(model.matrixWorld);
+    freeTarget.addScaledVector(freeShoulder.sub(freeRest), follow);
+    freeTarget.y = easeMinimum(freeTarget.y, 0.055, 0.014);
     reach(freeArm, freeTarget);
   }
 };

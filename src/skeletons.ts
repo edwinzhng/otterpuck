@@ -1,4 +1,16 @@
-import { type Object3D, type Skeleton, SkinnedMesh } from "three";
+import { Group, type Object3D, type Skeleton, SkinnedMesh } from "three";
+
+export class SwimmerRoot extends Group {
+  // Three walks invisible children, including the unused fallback rig, every frame.
+  override updateMatrixWorld(force?: boolean): void {
+    if (this.visible) super.updateMatrixWorld(force);
+  }
+
+  // Explicit poses still advance while the first-person arms are hidden.
+  updatePose(): void {
+    super.updateMatrixWorld(true);
+  }
+}
 
 export const shareCharacterSkeleton = (model: Object3D): void => {
   const skeletons: Skeleton[] = [];

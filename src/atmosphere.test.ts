@@ -1,9 +1,28 @@
 import { expect, test } from "bun:test";
-import { InstancedMesh, Scene, Vector3 } from "three";
+import { Color, InstancedMesh, Scene, Texture, Vector3 } from "three";
+import { ARENA_IDS } from "./arena-catalog";
 import { addNightArchitecture } from "./atmosphere";
 import { createBubbles, updateBubbles } from "./bubbles";
+import { createPaintedSky } from "./painted-sky";
+import { surfaceTexture } from "./painted-surface";
 import { createSimulation } from "./simulation";
 import { createWater } from "./water";
+
+test("every sky shares the reflection panorama and brush tile without writing depth", (): void => {
+  const panorama = new Texture();
+  const paint = surfaceTexture();
+  for (const id of ARENA_IDS) {
+    const sky = createPaintedSky(panorama, new Color(), id);
+    expect(sky.material.uniforms.uSky.value).toBe(panorama);
+    expect(sky.material.uniforms.uPaint.value).toBe(paint);
+    expect(sky.material.depthWrite).toBe(false);
+    expect(sky.frustumCulled).toBe(false);
+    expect(sky.geometry.index?.count).toBeLessThanOrEqual(36);
+    sky.geometry.dispose();
+    sky.material.dispose();
+  }
+  panorama.dispose();
+});
 
 test("bubble trails appear immediately and stay within a fixed particle budget", (): void => {
   const field = createBubbles();

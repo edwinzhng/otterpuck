@@ -221,7 +221,7 @@ if walrus:
             points=catmull([(x,face_front(x,z)+.002,z),(side*(.093+index*.012),.425,z-.005),(side*(.115+index*.010),.412,z-.018)],5)
             whisker=sweep('Whisker'+str(side)+'-'+str(index),points,.00065,ivory,5);rigid(whisker,'head')
 
-create_cap(face_surface, '7' if beaver else '3', cap_mat, seam, white, 1.14 if walrus else 1)
+create_cap(face_surface, '7' if beaver else '3', cap_mat, seam, white, rubber, 1.14 if walrus else 1)
 create_mask((lambda x,z:face_front(x,z,False)) if crocodile or dolphin else face_front, face_surface, rubber, lens, 1.08 if walrus else 1)
 create_snorkel(face_front, rubber, seam, -.130 if crocodile else -.105 if walrus else -.095 if beaver else -.085, .017 if compact else .014, .148 if compact else .162)
 
@@ -265,7 +265,7 @@ for side,suffix in [(-1,'L'),(1,'R')]:
     if penguin:paint(leg,lambda p:blend(fur_rgb,(.92,.39,.035),smooth(-.25,-.30,p.y)))
     skin(leg,lambda p:chain(-p.y,[(.171,'pelvis'),(.22,'thigh.'+suffix),(.305,'shin.'+suffix),(.329,'foot.'+suffix)]))
     if dolphin:bpy.data.objects.remove(leg,do_unlink=True)
-    else:create_fin(side, suffix, team, seam)
+    else:create_fin(side, suffix, team)
 
 if dolphin:
     tail_sections=[(-.155,.078,.073,.002),(-.195,.062,.056,.009),(-.23,.049,.043,.018),(-.27,.037,.033,.029),(-.31,.026,.024,.040),(-.35,.018,.016,.051),(-.395,.007,.007,.057),(-.410,.002,.003,.057)]

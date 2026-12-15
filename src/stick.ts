@@ -199,19 +199,21 @@ export const shotStroke = (player: Player): number =>
     1,
   );
 
-export const shotPuckOrientation = (player: Player): Quaternion =>
-  new Quaternion()
+export const shotPuckOrientation = (player: Player): Quaternion => {
+  const stroke = smoothMotion(shotStroke(player));
+  const loft = player.shotLoft;
+  // Complete the roll on the blade when the flick lifts the whole rim clear.
+  const tilt = loft + (1 - loft) * smoothMotion((loft - 0.35) / 0.15);
+  return new Quaternion()
     .setFromUnitVectors(new Vector3(0, 1, 0), player.shotDirection)
-    .slerp(
-      new Quaternion(),
-      1 - smoothMotion(shotStroke(player)) * player.shotLoft,
-    )
+    .slerp(new Quaternion(), 1 - stroke * tilt)
     .premultiply(
       new Quaternion().setFromAxisAngle(
         new Vector3(0, 1, 0),
-        (Math.PI / 2) * smoothMotion(shotStroke(player)) * bladeMirror(player),
+        (Math.PI / 2) * stroke * bladeMirror(player),
       ),
     );
+};
 
 export const shotTranslation = (player: Player): Vector3 =>
   player.shotOrigin

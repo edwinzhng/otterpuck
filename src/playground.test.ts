@@ -9,7 +9,7 @@ import {
   resetPracticePuck,
   stepSimulation,
 } from "./simulation";
-import { freshControls, PUCK_HEIGHT, STEP } from "./types";
+import { freshControls, PUCK_HEIGHT, PUCK_RADIUS, STEP } from "./types";
 
 test("puck lab has one player, unlimited breath, no clock, and no goal resets", (): void => {
   const state = createSimulation("2-3-1", "2-3-1", "playground", 1);
@@ -82,6 +82,83 @@ test("lab reset cancels a live flick and feed creates an incoming airborne puck"
   feedPracticePuck(state);
   expect(state.puck.position.y).toBeGreaterThan(0.6);
   expect(state.puck.velocity.z).toBeGreaterThan(2);
+});
+
+test("the puck holds its edge through descent, rocks on the tiles and settles for either hand", () => {
+  for (const hand of ["left", "right"] as const) {
+    for (const [power, loft, lift] of [
+      [0.22, 1, 1],
+      [1, 1, 1],
+      [1, 1, 1.6],
+      [0.22, 1, 0.45],
+      [0.55, 0.5, 1],
+      [1, 0.35, 1],
+    ]) {
+      const state = createSimulation("2-3-1", "2-3-1", "playground", 180, hand);
+      const { puck } = state;
+      state.physics.lift = lift;
+      const direction = new Vector3(0.6, 0, -0.8);
+      requestShot(state.players[0], power, direction, loft);
+      const normal = new Vector3();
+      const rim = new Vector3();
+      let rising = 0,
+        falling = 0,
+        landed = false,
+        rocked = false;
+      for (let frame = 0; frame < 320; frame++) {
+        const flying = !!puck.flightOrientation;
+        stepSimulation(state, freshControls(), STEP);
+        if (!state.shots) continue;
+        expect(puck.position.y).toBeGreaterThanOrEqual(
+          puckFloorHeight(state) - 1e-6,
+        );
+        normal.set(0, 1, 0).applyQuaternion(puck.orientation);
+        if (flying && !puck.flightOrientation) {
+          expect(puck.position.y).toBeCloseTo(PUCK_RADIUS, 6);
+          expect(normal.y).toBeCloseTo(0, 6);
+          expect(
+            puck.orientation.angleTo(puck.previousOrientation),
+          ).toBeLessThan(0.001);
+          rim.copy(normal);
+          landed = true;
+        }
+        if (landed) {
+          expect(normal.y).toBeGreaterThanOrEqual(-1e-6);
+          rocked ||= normal.dot(rim) < -0.02;
+          continue;
+        }
+        if (puck.velocity.y > 0.06) continue;
+        expect(normal.y).toBeCloseTo(0, 6);
+        expect(normal.dot(direction)).toBeCloseTo(0, 6);
+        if (puck.velocity.y > 0) rising++;
+        else falling++;
+      }
+      expect(rising).toBeGreaterThan(0);
+      expect(falling).toBeGreaterThan(0);
+      expect(landed).toBe(true);
+      expect(rocked).toBe(true);
+      expect(puck.angularVelocity.length()).toBe(0);
+      expect(puck.flightOrientation).toBeUndefined();
+      expect(puck.position.y).toBeCloseTo(PUCK_HEIGHT, 6);
+      expect(
+        normal.set(0, 1, 0).applyQuaternion(puck.orientation).y,
+      ).toBeCloseTo(1, 6);
+    }
+  }
+});
+
+test("a low scoring flick stays flat enough to skim the tiles", () => {
+  const state = createSimulation("2-3-1", "2-3-1", "playground");
+  requestShot(state.players[0], 0.6, new Vector3(0, 0, -1), 0.04);
+  const normal = new Vector3();
+  for (let frame = 0; frame < 120; frame++) {
+    stepSimulation(state, freshControls(), STEP);
+    expect(
+      normal.set(0, 1, 0).applyQuaternion(state.puck.orientation).y,
+    ).toBeGreaterThan(0.99);
+  }
+  expect(state.shots).toBe(1);
+  expect(state.playground.peak).toBeLessThan(0.025);
 });
 
 test("lab drag and lift tune the arc without adding tumble", (): void => {

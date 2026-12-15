@@ -1237,13 +1237,7 @@ const fireShot = (state: Simulation, player: Player): void => {
   puck.velocity.y *= state.physics.lift * player.shotLoft;
   puck.spin = 0;
   puck.angularVelocity.set(0, 0, 0);
-  puck.orientation.copy(shotPuckOrientation(player));
-  const releaseNormal = new Vector3(0, 1, 0)
-    .applyQuaternion(puck.orientation)
-    .setY(0)
-    .normalize();
-  if (player.shotLoft > 0.5)
-    puck.orientation.setFromUnitVectors(new Vector3(0, 1, 0), releaseNormal);
+  puck.rotation = 2 * Math.atan2(puck.orientation.y, puck.orientation.w);
   puck.flightOrientation = puck.orientation.clone();
   puck.shotOwner = undefined;
   releaseControl(state);
@@ -1319,6 +1313,11 @@ const moveControlledPuck = (
     .sub(player.previous)
     .setY(PUCK_HEIGHT);
   puck.position.copy(carried.add(anchor.sub(carried).clampLength(0, 3.5 * dt)));
+  puck.orientation.slerp(
+    new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), puck.rotation),
+    1 - Math.exp(-18 * dt),
+  );
+  puck.position.y = puckFloorHeight(state);
   puck.velocity
     .copy(puck.position)
     .sub(puck.previous)
@@ -1328,10 +1327,6 @@ const moveControlledPuck = (
   puck.touchTime = state.time;
   puck.spin = player.curlTurnSpeed * bladeMirror(player);
   puck.angularVelocity.multiplyScalar(Math.exp(-14 * dt));
-  puck.orientation.slerp(
-    new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), puck.rotation),
-    1 - Math.exp(-18 * dt),
-  );
 };
 
 const updatePuckControl = (state: Simulation, dt: number): void => {
@@ -1576,6 +1571,7 @@ const resetPositions = (state: Simulation): void => {
   state.puck.touchTime = -10;
   state.puck.flightOrientation = undefined;
   state.puck.shotOwner = undefined;
+  state.puck.rotation = 0;
   state.puck.orientation.identity();
   state.puck.previousOrientation.identity();
   state.puck.angularVelocity.set(0, 0, 0);
@@ -1640,6 +1636,7 @@ export const resetPracticePuck = (state: Simulation): void => {
   releaseControl(state);
   state.puck.flightOrientation = undefined;
   state.puck.shotOwner = undefined;
+  state.puck.rotation = 0;
   state.puck.orientation.identity();
   state.puck.previousOrientation.identity();
   state.puck.angularVelocity.set(0, 0, 0);

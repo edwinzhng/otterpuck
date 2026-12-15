@@ -14,6 +14,7 @@ import {
   characterSurfaceVertex,
 } from "./character-surface";
 import type { CharacterSpecies } from "./characters";
+import { surfaceTexture } from "./painted-surface";
 
 const rampSize = 128;
 const gradient = new DataTexture(
@@ -61,25 +62,33 @@ export const applyCharacterStyle = (
       opacity: source.opacity,
     });
     const coat = /^(Fur|Paw fur|Ear inner)$/.test(source.name);
-    const satin = /^(Cap|Team|Team seam|Mitten|Beak|Ivory)$/.test(source.name);
+    const satin = /^(Cap|Team|Team seam|Beak|Ivory)$/.test(source.name);
     material.onBeforeCompile = (shader): void => {
       if (coat) {
+        shader.uniforms.uPaint = { value: surfaceTexture() };
         shader.vertexShader =
           `${characterSurfaceVertex}\n${shader.vertexShader}`.replace(
             "#include <begin_vertex>",
-            "#include <begin_vertex>\nvCoatPosition = position; vCoatNormal = normal;",
+            `#include <begin_vertex>
+#ifdef USE_SKINNING
+  vCoatPosition = position;
+  vCoatNormal = normal;
+#else
+  vCoatPosition = armRestPosition;
+  vCoatNormal = vec3(armRestPosition.xy, 0.) * 20.;
+#endif`,
           );
         shader.fragmentShader =
           `${characterSurfaceFragment(species)}\n${shader.fragmentShader}`
             .replace(
               "#include <color_fragment>",
               `#include <color_fragment>
-float detailFade = 1. - smoothstep(.001, .004, length(fwidth(vCoatPosition)));
-float relief = coatRelief(vCoatPosition);
-float wash = paintNoise(vCoatPosition * vec3(32., 22., 16.));
-float brush = paintNoise(vCoatPosition * vec3(110., 65., 32.) + wash * 2.);
-diffuseColor.rgb *= mix(vec3(.89,.87,.96), vec3(1.12,1.06,.94), wash);
-diffuseColor.rgb *= .97 + brush * .06 + (relief - .5) * .055 * detailFade;`,
+float detailFade = 1. - smoothstep(.0015, .008, length(fwidth(vCoatPosition)));
+vec3 paint = coatPaint(vCoatPosition);
+float relief = paint.y;
+float wash = mix(paint.x,paint.z,.34 * detailFade);
+diffuseColor.rgb *= mix(vec3(.73,.72,.87), vec3(1.27,1.22,1.06), wash);
+diffuseColor.rgb *= 1. + (relief - .5) * .30 * detailFade;`,
             )
             .replace(
               "#include <normal_fragment_maps>",
@@ -102,25 +111,28 @@ vec3 getGradientIrradiance(vec3 surfaceNormal, vec3 lightDirection) {
         )
         .replace(
           "#include <opaque_fragment>",
-          `float facing = max(0., dot(normal, normalize(vViewPosition)));
-float softContour = smoothstep(.02, .48, facing);
-outgoingLight *= mix(vec3(.64,.65,.78), vec3(1.), softContour);
-${coat ? "outgoingLight += diffuseColor.rgb * vec3(1.,.88,.74) * pow(1. - facing, 2.) * .055;" : ""}
+          `vec3 eye = normalize(vViewPosition);
+float facing = clamp(dot(nonPerturbedNormal, eye), 0., 1.);
+float edge = clamp(fwidth(facing) * 1.8, .105, .31);
+float ink = 1. - smoothstep(edge * .48, edge + .09, facing);
+#if NUM_DIR_LIGHTS > 0
+  vec3 key = directionalLights[0].direction;
+  float backlight = smoothstep(-.45,.8,dot(normal, key));
+  float rim = 1. - smoothstep(.22,.56,facing);
+  outgoingLight += (vec3(.018,.045,.062) + diffuseColor.rgb * .26) * rim * backlight;
 ${
   satin
-    ? `
-#if NUM_DIR_LIGHTS > 0
-vec3 sheenHalf = normalize(directionalLights[0].direction + normalize(vViewPosition));
-outgoingLight += vec3(1.,.94,.82) * pow(max(0., dot(normal, sheenHalf)), 12.) * .075;
-#endif
-`
+    ? `float shine = max(0., dot(normal, normalize(key + eye)));
+  outgoingLight += vec3(1.,.94,.82) * (.066 * pow(shine, 10.) + .135 * smoothstep(.966,.991,shine));`
     : ""
 }
+#endif
+outgoingLight = mix(outgoingLight, outgoingLight * vec3(.14,.12,.19) + vec3(.008,.009,.017), ink * .93);
 #include <opaque_fragment>`,
         );
     };
     material.customProgramCacheKey = (): string =>
-      `otterpuck-painted-surface-5:${coat ? species : "plain"}:${satin}`;
+      `otterpuck-painted-surface-7:${coat ? species : "plain"}:${satin}`;
     material.name = source.name;
     material.userData = { ...source.userData };
     converted.set(source, material);
@@ -135,13 +147,5 @@ outgoingLight += vec3(1.,.94,.82) * pow(max(0., dot(normal, sheenHalf)), 12.) * 
   return [...converted.values()];
 };
 
-export const configureCharacterEquipment = (
-  model: Object3D,
-  hand: "right" | "left" = "right",
-): void => {
-  const side = hand === "right" ? "R" : "L";
-  model.traverse((object): void => {
-    const match = /^GripPaw([LR])(?:Mitten|Cuff)$/.exec(object.name);
-    if (match) object.visible = match.at(1) === side;
-  });
-};
+export const isGlove = (name: string): boolean =>
+  /^GripPaw[LR](?:Mitten|Cuff)$/.test(name);

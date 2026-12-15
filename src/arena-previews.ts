@@ -49,7 +49,7 @@ const renderPreviews = async (): Promise<void> => {
       ];
       if (id === "tropical")
         sources.push("/art/arenas/island-rock-painted.webp");
-      const key = await previewCacheKey(`arena-v3-${id}`, sources);
+      const key = await previewCacheKey(`arena-v4-${id}`, sources);
       cacheKeys.set(id, key);
       const source = await readPreview(key);
       if (source) {
@@ -87,8 +87,6 @@ const renderPreviews = async (): Promise<void> => {
           const water = createWater();
           try {
             const scene = new Scene();
-            scene.background = arena.sky;
-            scene.backgroundIntensity = id === "city" ? 0.85 : 1;
             scene.environment = arena.sky;
             scene.add(arena.root, water.mesh);
             const tint = water.mesh.material.uniforms.uTint;

@@ -7,7 +7,7 @@ import {
 import { type GLTF, GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { assetUrl } from "./asset-url";
-import { applyCharacterStyle } from "./character-style";
+import { applyCharacterStyle, isGlove } from "./character-style";
 import type { CharacterSpecies } from "./characters";
 
 const assets = new Map<CharacterSpecies, Promise<GLTF>>();
@@ -46,6 +46,7 @@ export const colorCharacterEquipment = (
   const converted = new Map<Material, Material>();
   model.traverse((object): void => {
     if (!(object instanceof Mesh)) return;
+    if (isGlove(object.name)) object.visible = false;
     const convert = (source: Material): Material => {
       let material = converted.get(source);
       if (material) return material;
@@ -59,6 +60,7 @@ export const colorCharacterEquipment = (
           material.color.set(team === 0 ? 0x24313b : 0xecf0ed);
         if (team !== undefined && name === "Team seam")
           material.color.set(team === 0 ? 0x42525e : 0xc9d4d7);
+        if (team === 1 && name === "Cap number") material.color.set(0x24313b);
       }
       converted.set(source, material);
       return material;

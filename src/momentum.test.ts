@@ -17,6 +17,7 @@ import {
   type Handedness,
   type Player,
   PUCK_HEIGHT,
+  PUCK_RADIUS,
   type Simulation,
   STEP,
 } from "./types";
@@ -165,8 +166,10 @@ test("a moving shot keeps the loaded puck and paw ahead through the stroke and i
             expect(grip.dot(forward)).toBeGreaterThan(0.05);
           }
           motion.peak = Math.max(motion.peak, state.puck.position.y);
-          if (motion.released && state.puck.position.y === PUCK_HEIGHT)
+          if (motion.released && !state.puck.flightOrientation) {
+            expect(state.puck.position.y).toBeCloseTo(PUCK_RADIUS, 6);
             motion.landed = true;
+          }
           if (!motion.landed)
             motion.minimumLead = Math.min(motion.minimumLead, lead);
           if (motion.landed) break;

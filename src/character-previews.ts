@@ -20,7 +20,6 @@ import {
   disposeCharacterMaterials,
   loadCharacter,
 } from "./character-assets";
-import { configureCharacterEquipment } from "./character-style";
 import {
   applyCharacterVisorReflection,
   createCharacterVisorReflection,
@@ -86,7 +85,7 @@ const posePortraitArms = (model: Object3D): void => {
 const renderPortraits = async (): Promise<void> => {
   await Promise.all(
     [...pending].map(async (species): Promise<void> => {
-      const cacheKey = await previewCacheKey(`portrait-v3-${species}`, [
+      const cacheKey = await previewCacheKey(`portrait-v4-${species}`, [
         `/models/characters/${species}.glb`,
       ]);
       cacheKeys.set(species, cacheKey);
@@ -127,7 +126,6 @@ const renderPortraits = async (): Promise<void> => {
         const asset = await loadCharacter(species);
         const model = createCharacterModel(asset.scene, species);
         try {
-          configureCharacterEquipment(model);
           applyCharacterVisorReflection(model, reflection.texture);
           model.rotation.x = Math.PI / 2;
           model.traverse((object): void => {

@@ -11,6 +11,22 @@ import {
 import { freshControls, STEP } from "./types";
 import { createSwimmerView, poseSwimmer } from "./world";
 
+test("swimmers of one species share fin measurements but pose separate bones", async (): Promise<void> => {
+  const { scene, animations } = await loadCharacterModel("otter");
+  const black = createAvatar(scene, animations, { species: "otter", team: 0 });
+  const white = createAvatar(scene, animations, { species: "otter", team: 1 });
+  for (const [side, leg] of black.finClearance.entries()) {
+    const other = white.finClearance[side];
+    expect(other.bounds).toHaveLength(4);
+    for (const [index, { bone, corners }] of leg.bounds.entries()) {
+      const teammate = other.bounds[index];
+      expect(teammate.corners).toBe(corners);
+      expect(teammate.bone).not.toBe(bone);
+      expect(white.bones.get(bone.name)).toBe(teammate.bone);
+    }
+  }
+});
+
 test.each([...CHARACTER_SPECIES])(
   "%s deformed fins and body stay above the tiles throughout kicks, turns, braking and landing",
   async (species): Promise<void> => {

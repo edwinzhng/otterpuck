@@ -1,3 +1,15 @@
+// Each automatic map change may download another arena model and panorama.
+export const allowBackgroundRotation = (): boolean => {
+  const { connection } = navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  return (
+    !connection?.saveData &&
+    connection?.effectiveType !== "slow-2g" &&
+    connection?.effectiveType !== "2g"
+  );
+};
+
 // Hold one frame of the outgoing map instead of rendering two arenas each frame.
 export const createBackgroundTransition = (
   canvas: HTMLCanvasElement,

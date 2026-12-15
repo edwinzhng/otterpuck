@@ -42,7 +42,8 @@ bpy.context.object.name='CharacterBody'
 bpy.ops.object.select_all(action='DESELECT')
 for obj in collection.all_objects:obj.select_set(True)
 bpy.context.view_layer.objects.active=rig
-bpy.ops.export_scene.gltf(filepath=${JSON.stringify(target)},export_format='GLB',use_selection=True,use_active_scene=True,export_animations=True,export_animation_mode='ACTIONS',export_force_sampling=True,export_frame_step=2,export_yup=True,export_extras=True)
+# Runtime equipment colors multiply the active paint layer, including on materials with no Blender color node.
+bpy.ops.export_scene.gltf(filepath=${JSON.stringify(target)},export_format='GLB',use_selection=True,use_active_scene=True,export_animations=True,export_animation_mode='ACTIONS',export_force_sampling=True,export_frame_step=2,export_yup=True,export_extras=True,export_vertex_color='ACTIVE')
 print(json.dumps({'export':${JSON.stringify(target)},'bones':len(rig.data.bones),'clips':[a.name for a in bpy.data.actions if a.users>0]}))
 `;
   const task = Bun.spawn(

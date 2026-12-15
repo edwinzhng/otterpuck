@@ -7,7 +7,12 @@ import {
   type ServerMessage,
   serverMessageSchema,
 } from "../src/multiplayer/protocol";
-import { localView, parseSnapshot } from "../src/multiplayer/snapshot";
+import {
+  createServerEncoder,
+  localView,
+  packSnapshot,
+  parseSnapshot,
+} from "../src/multiplayer/snapshot";
 import { createSimulation, stepSimulation } from "../src/simulation";
 import { freshControls, STEP } from "../src/types";
 import { createRooms } from "./rooms";
@@ -332,13 +337,51 @@ describe("multiplayer", () => {
     rooms.message(guest, {
       type: "signal",
       to: h.id,
-      signal: { type: "offer", sdp: "test" },
+      signal: { type: "answer", sdp: "test", compactSnapshots: true },
     });
-    expect(host.messages.at(-1)?.type).toBe("signal");
+    expect(host.messages.at(-1)).toEqual({
+      type: "signal",
+      from: session(guest).id,
+      signal: { type: "answer", sdp: "test", compactSnapshots: true },
+    });
     rooms.message(host, { type: "start" });
     loaded(rooms, host, guest);
     rooms.tick(0.1);
     expect(host.messages.some((m) => m.type === "snapshot")).toBe(false);
+  });
+  test("LAN hosts recover both full and packed checkpoints without rounding", () => {
+    let now = 0;
+    const rooms = createRooms("eu", () => now);
+    let host = peer();
+    rooms.message(host, { type: "create", protocol: PROTOCOL, mode: "lan" });
+    rooms.message(host, { type: "start" });
+    loaded(rooms, host);
+    const match = createNetworkMatch();
+    const encode = createServerEncoder();
+    for (const packed of [false, true]) {
+      now += 1000;
+      for (let i = 0; i < 300; i++) match.advance(1 / 60);
+      const original = JSON.stringify(match.state);
+      const checkpoint = JSON.stringify({
+        type: "checkpoint",
+        state: packed ? packSnapshot(match.state) : match.state,
+      });
+      rooms.message(host, clientMessageSchema.parse(JSON.parse(checkpoint)));
+      const { room, token } = session(host);
+      rooms.disconnect(host);
+      host = peer();
+      rooms.message(host, {
+        type: "resume",
+        protocol: PROTOCOL,
+        code: room.code,
+        token,
+      });
+      const restored = host.messages.find((m) => m.type === "snapshot");
+      if (!restored) throw new Error("Missing host checkpoint");
+      expect(JSON.parse(encode(restored, true)).state).toEqual(
+        JSON.parse(original),
+      );
+    }
   });
   test("a capped turn scales with the interval its input covers, not the room's ticks", () => {
     // Scale a capped input by its source interval, independent of the room tick.

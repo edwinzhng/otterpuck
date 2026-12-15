@@ -163,7 +163,9 @@ export const connectRoom = (
   };
   const connect = (): void => {
     if (stopped) return;
-    socket = new WebSocket(region.url);
+    const url = new URL(region.url);
+    url.searchParams.set("compactSnapshots", "1");
+    socket = new WebSocket(url.href);
     socket.onopen = (): void => {
       lastPong = performance.now();
       callbacks.status(token ? "Reconnecting…" : "Connected to room service");
@@ -363,7 +365,7 @@ export const connectRoom = (
       if (now - hostFrameAt > 100) advanceHost(now);
       if (now - checkpointAt > 1000) {
         checkpointAt = now;
-        send({ type: "checkpoint", state: match.state });
+        send({ type: "checkpoint", state: packSnapshot(match.state) });
       }
     }
     if (

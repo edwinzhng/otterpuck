@@ -18,7 +18,23 @@ for obj in list(collection.all_objects):
 
 // Uses the shared geometry and rig helpers; animal surfaces and materials are explicit inputs.
 export const wearableEquipmentPython = `
-def create_cap(face_surface, number, cap_mat, seam, white, head_width_scale=1):
+def head_profile(name,material,rings,segments,point):
+    vertices=[];faces=[];shades=[]
+    for row,(height,radius,shade) in enumerate(rings):
+        start=row*segments
+        for column in range(segments):
+            vertices.append(point(height,radius,column*math.tau/segments))
+            shades.append(shade)
+            if row:
+                a=start+column;b=start+(column+1)%segments
+                faces.append((a-segments,b-segments,b,a))
+    faces.append(tuple(reversed(range(segments))))
+    faces.append(tuple(range(len(vertices)-segments,len(vertices))))
+    part=mesh(name,vertices,faces,material);rigid(part,'head')
+    coat=part.data.color_attributes.new(name='Coat',type='FLOAT_COLOR',domain='POINT')
+    for i,value in enumerate(shades):coat.data[i].color=(value,value,value,1)
+
+def create_cap(face_surface, number, cap_mat, seam, white, rubber, head_width_scale=1):
     def cap_surface(u,t):
         limit=.89+.88*((1-math.cos(u))/2)
         v=t*limit
@@ -45,8 +61,16 @@ def create_cap(face_surface, number, cap_mat, seam, white, head_width_scale=1):
     for x in [-.037,.037]:
         path=[cap_panel_point(x,.73+i/48*2.53) for i in range(49)]
         stripe=sweep('CapPanelLine',path,.0014,seam,6);rigid(stripe,'head')
+    guard=[(-.012,.006,.40),(-.008,.024,.44),(.009,.026,.60),(.013,.026,.78),(.017,.024,.92),(.019,.022,.98),
+           (.019,.018,.94),(.017,.017,.45),(.015,.017,.24),(.016,.014,.53),(.017,.011,.76),(.017,.005,.95)]
     for side,suffix in [(-1,'L'),(1,'R')]:
-        oval('CapEarGuard'+suffix,(side*.153*head_width_scale,.302,.040),(.023,.032,.030),cap_mat,'head',24,16)
+        x=side*.153*head_width_scale
+        # Compensate for the shared head scale in the same way as the glove below.
+        def guard_point(d,r,u):
+            return (x+side*d/.79,.302+r*math.cos(u)/.78,.040+1.19*r*math.sin(u)/1.06)
+        head_profile('CapEarGuard'+suffix,cap_mat,guard,24,guard_point)
+        for i in [-1,0,1]:
+            oval('CapGuardVent'+suffix+str(i),(x+side*.017/.79,.302+i*.005/.78,.040),(.0011,.0018,.0057 if i==0 else .0038),rubber,'head',8,6)
     def cap_print(center,normal,up,size):
         normal=Vector(normal).normalized();up=Vector(up).normalized();right=up.cross(normal).normalized()
         rotation=Matrix((right,up,normal)).transposed().to_euler()
@@ -91,9 +115,14 @@ def create_mask(face_front, face_surface, rubber, lens, width_scale=1):
     bevel=strap.modifiers.new('Rounded strap edges','BEVEL');bevel.width=.002;bevel.segments=2
 
 def create_snorkel(face_front, rubber, seam, mouth_corner, radius=.014, top=.162):
-    snorkel_path=catmull([(mouth_corner,face_front(mouth_corner,-.043)+.012,-.043),(-.135,.408,-.035),(-.168,.365,0),(-.181,.330,.060),(-.183,.309,top-.032),(-.185,.302,top)],6)
+    snorkel_path=catmull([(mouth_corner,face_front(mouth_corner,-.043)+.012,-.043),(-.135,.408,-.035),(-.168,.365,0),(-.181,.330,.060),(-.183,.309,top-.032),(-.185,.302,top-.009)],6)
     snorkel=sweep('Snorkel',snorkel_path,lambda t:.006+(radius-.006)*smooth(0,.30,t),rubber,12);rigid(snorkel,'head')
-    snorkel_tip=sweep('SnorkelTip',[Vector((-.184,.306,top-.019)),Vector((-.185,.302,top+.004))],radius+.001,seam,12);rigid(snorkel_tip,'head')
+    tip=[(-.027,.99,.67),(-.025,1.08,.90),(-.023,1.07,.95),(-.022,1,.56),(-.016,1,.70),(-.014,1.05,.93),(-.006,1.04,.88),
+         (-.004,1.1,.66),(-.002,1.12,.82),(.001,1.08,1),(.002,.95,1),(.001,.81,.64),(-.002,.78,.18),(-.009,.77,.04)]
+    def tip_point(h,w,u):
+        r=w*(radius+.002)
+        return (-.1845+math.cos(u)*r-.03*h,.304+math.sin(u)*r-.24*(h+.013),top+.004+h/1.06)
+    head_profile('SnorkelTip',seam,tip,16,tip_point)
 
 def create_mitten(side, suffix, mitt):
     # Compensate the shared body proportions so the exported glove stays spherical.
@@ -104,16 +133,33 @@ def create_cuff(side, suffix, team):
     cuff=sweep('GripPaw'+suffix+'Cuff',cuff_path,lambda t:.046-.002*t,team,24,False,.98)
     skin(cuff,lambda p:chain(p.y,[(.17,'forearm.'+suffix),(.238,'paw.'+suffix)]))
 
-def create_fin(side, suffix, team, seam):
-    outline_fin=catmull([(-.035,-.321,0),(-.044,-.36,0),(-.077,-.506,0),(-.061,-.545,0),(-.021,-.550,0),(0,-.545,0),(.021,-.550,0),(.061,-.545,0),(.077,-.506,0),(.044,-.36,0),(.035,-.321,0)],4,True)
-    verts=[]
-    for z in [-.004,.007]:
-        for p in outline_fin:verts.append((side*.105+p.x*.83,p.y,z+.010*math.sin(-(p.y+.321)/.23*math.pi)))
-    n=len(outline_fin);faces=[tuple(reversed(range(n))),tuple(n+i for i in range(n))]+[(i,(i+1)%n,(i+1)%n+n,i+n) for i in range(n)]
-    fin=mesh('FinBlade'+suffix,verts,faces,team)
-    bevel=fin.modifiers.new('Soft blade edge','BEVEL');bevel.width=.0025;bevel.segments=2
+def create_fin(side, suffix, team):
+    # Model the raised rails in the blade so they bend with the same skin weights.
+    rows=[(.321,.027),(.35,.034),(.375,.038),(.402,.043),(.435,.049),(.465,.055),(.492,.060),(.518,.063),(.535,.062),(.545,.057),(.550,.052)]
+    columns=[-1,-.95,-.84,-.73,-.58,-.49,-.39,0,.39,.49,.58,.73,.84,.95,1]
+    vertices=[];faces=[];colors=[]
+    width=len(columns);layer=len(rows)*width
+    for top in [False,True]:
+        for i,(distance,radius) in enumerate(rows):
+            t=(distance-.321)/.229
+            for j,u in enumerate(columns):
+                rail=math.exp(-((abs(u)-.49)/.08)**2)*math.sin(t*math.pi)
+                y=-distance+.013*t**5*(1-abs(u))**2
+                camber=.009*math.sin(t*math.pi)+.004*u*u*t
+                thickness=(.006-.0025*t)*(1-.5*abs(u)**12)
+                z=camber+(thickness+.005*rail if top else -thickness)
+                vertices.append((side*.105+u*radius,y,z))
+                shade=.74+.23*t-.34*abs(u)**8-.23*rail
+                if i==len(rows)-2:shade=.46
+                colors.append((shade,shade,shade,1))
+                if i and j:
+                    a=len(vertices)-1
+                    faces.append((a-width-1,a-width,a,a-1))
+    border=[*range(width),*range(2*width-1,layer,width),*range(layer-2,layer-width-1,-1),*range(layer-2*width,0,-width)]
+    for a,b in zip(border,border[1:]+border[:1]):faces.append((a,b,b+layer,a+layer))
+    fin=mesh('FinBlade'+suffix,vertices,faces,team)
+    coat=fin.data.color_attributes.new(name='Coat',type='FLOAT_COLOR',domain='POINT')
+    for index,rgb in enumerate(colors):coat.data[index].color=rgb
     skin(fin,lambda p:chain(-p.y,[(.375,'foot.'+suffix),(.492,'finTip.'+suffix)]))
     oval('FinPocket'+suffix,(side*.105,-.348,.009),(.039,.052,.028),team,'foot.'+suffix,24,14)
-    for x in [-.032,.032]:
-        rib=sweep('FinRib'+suffix,catmull([(side*.105+x,-.374,.014),(side*.105+x*1.25,-.452,.019),(side*.105+x*1.45,-.518,.010)],6),.002,seam,6);skin(rib,lambda p:chain(-p.y,[(.375,'foot.'+suffix),(.492,'finTip.'+suffix)]))
 `;

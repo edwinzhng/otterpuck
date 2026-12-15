@@ -1,17 +1,29 @@
 import {
   type AnimationAction,
-  type AnimationClip,
+  AnimationClip,
   AnimationMixer,
-  type Bone,
+  Bone,
   type Object3D,
   Quaternion,
   Vector3,
 } from "three";
 import { angleDifference, clamp, type Player } from "./types";
 
+// Match the slope of each branch across a band on either side of the limit.
+export const easeMinimum = (
+  value: number,
+  minimum: number,
+  blend: number,
+): number =>
+  value >= minimum + blend
+    ? value
+    : minimum + Math.max(0, value - minimum + blend) ** 2 / (4 * blend);
+
 export type SwimMotion = {
   mixer: AnimationMixer;
   actions: Map<string, AnimationAction>;
+  clipPose: { bone: Bone; rotation: Quaternion }[];
+  headRest?: Vector3;
   time: number | undefined;
   yaw: number | undefined;
   turn: number;
@@ -21,6 +33,7 @@ export type SwimMotion = {
   pitch: number;
   bank: number;
   phase: number;
+  effort: number;
   weights: Record<string, number>;
 };
 
@@ -29,11 +42,32 @@ export const createSwimMotion = (
   clips: AnimationClip[],
 ): SwimMotion => {
   const mixer = new AnimationMixer(model);
+  const clipPose: SwimMotion["clipPose"] = [];
+  const rest = new Map<string, number[]>();
+  if (clips.length)
+    model.traverse((bone): void => {
+      if (!(bone instanceof Bone)) return;
+      clipPose.push({ bone, rotation: bone.quaternion.clone() });
+      rest.set(`${bone.name}.position`, bone.position.toArray());
+      rest.set(`${bone.name}.scale`, bone.scale.toArray());
+    });
   return {
     mixer,
+    clipPose,
+    headRest: model.getObjectByName("head")?.position.clone(),
     actions: new Map(
       clips.map((clip): [string, AnimationAction] => {
-        const action = mixer.clipAction(clip);
+        // Blender samples every transform, including stationary bone origins and unit scales.
+        const tracks = clip.tracks.filter((track): boolean => {
+          const value = rest.get(track.name);
+          return (
+            !value ||
+            track.values.some((v, i) => Math.abs(v - value[i % 3]) > 1e-6)
+          );
+        });
+        const action = mixer.clipAction(
+          new AnimationClip(clip.name, clip.duration, tracks, clip.blendMode),
+        );
         action.setEffectiveWeight(clip.name === "Float" ? 1 : 0).play();
         return [clip.name, action];
       }),
@@ -47,6 +81,7 @@ export const createSwimMotion = (
     pitch: 0,
     bank: 0,
     phase: 0,
+    effort: 0,
     weights: {},
   };
 };
@@ -79,19 +114,26 @@ export const updateSwimMotion = (
   player: Player,
   time: number,
 ): void => {
-  const dt = clamp(time - (motion.time ?? time - 1 / 60), 0, 0.08);
+  const elapsed = time - (motion.time ?? time - 1 / 60);
+  const dt = Math.max(0, elapsed);
+  if (motion.time === undefined || elapsed < 0)
+    motion.phase = (player.kickPhase / (Math.PI * 2)) % 1;
   const speed = player.velocity.length();
+  // Swimmers outside the camera skip posing. Re-entry must not replay an old turn or stop.
+  const missed = dt > 0.25 || elapsed < 0;
   const turn = clamp(
-    angleDifference(player.yaw, motion.yaw ?? player.yaw) /
-      Math.max(dt, 1 / 240),
+    angleDifference(
+      player.yaw,
+      missed ? player.yaw : (motion.yaw ?? player.yaw),
+    ) / Math.max(dt, 1 / 240),
     -4,
     4,
   );
   const follow = 1 - Math.exp(-9 * dt);
-  motion.acceleration +=
-    (clamp((speed - motion.speed) / Math.max(dt, 1 / 240), -8, 8) -
-      motion.acceleration) *
-    follow;
+  const acceleration = missed
+    ? 0
+    : clamp((speed - motion.speed) / Math.max(dt, 1 / 240), -8, 8);
+  motion.acceleration += (acceleration - motion.acceleration) * follow;
   motion.speed = speed;
   motion.turn += (turn - motion.turn) * follow;
   motion.tailTurn += (motion.turn - motion.tailTurn) * (1 - Math.exp(-4 * dt));
@@ -131,44 +173,55 @@ export const updateSwimMotion = (
     weights.BankRight +
     weights.Brake +
     weights.Reach;
+  const blend = 1 - Math.exp(-8 * dt);
+  motion.effort = 0;
   for (const [name, action] of motion.actions) {
     const target = (weights[name] ?? 0) / Math.max(1, total);
     const blended =
       action.getEffectiveWeight() +
-      (target - action.getEffectiveWeight()) * (1 - Math.exp(-8 * dt));
+      (target - action.getEffectiveWeight()) * blend;
     action.setEffectiveWeight(
       Math.abs(blended - target) < 0.001 ? target : blended,
     );
+    if (syncedActions.has(name)) motion.effort += action.getEffectiveWeight();
   }
-  motion.phase = (motion.phase + dt / (1.6 - sprint * 0.4)) % 1;
+  const sprintWeight = motion.actions.get("Sprint")?.getEffectiveWeight() ?? 0;
+  const period = 2.4 - 0.8 * motion.effort - 0.4 * sprintWeight;
+  motion.phase = (motion.phase + dt / period) % 1;
   for (const [name, action] of motion.actions) {
     if (syncedActions.has(name))
       action.time = motion.phase * action.getClip().duration;
     else action.time = (action.time + dt) % action.getClip().duration;
   }
+  // Three skips unchanged tracks. Start each sample before IK, floor correction and bends.
+  for (const { bone, rotation } of motion.clipPose)
+    if (!bone.quaternion.equals(rotation)) bone.quaternion.copy(rotation);
   motion.mixer.update(0);
+  for (const { bone, rotation } of motion.clipPose)
+    rotation.copy(bone.quaternion);
   const stroke = motion.phase * Math.PI * 2;
-  const softness = (1 - vertical) * (1 - turning * 0.65);
+  const wave =
+    (motion.actions.get("Swim")?.getEffectiveWeight() ?? 0) + sprintWeight;
+  const floatWeight = motion.actions.get("Float")?.getEffectiveWeight() ?? 0;
+  const head = bones.get("head");
+  if (head && motion.headRest) {
+    // Neck-local +Y points forward and +Z up. Ease out of the resting tuck
+    // on tight turns so the cheek clears the paw even when spinning in place.
+    const tuck = floatWeight * (1 - Math.min(1, (motion.turn / 3) ** 2));
+    head.position.copy(motion.headRest);
+    head.position.y -= 0.032 * tuck;
+    head.position.z += 0.017 * tuck;
+  }
   const breathing =
-    Math.sin(time * 2.1 + player.id * 0.7) * 0.012 * (1 - activity);
+    Math.sin(time * 2.1 + player.id * 0.7) * 0.012 * floatWeight;
   bend(
     bones,
     "chest",
     pitchAxis,
-    Math.sin(stroke - 0.7) * 0.012 * kicking * softness + breathing,
+    Math.sin(stroke - 0.7) * 0.012 * wave + breathing,
   );
-  bend(
-    bones,
-    "spineMid",
-    pitchAxis,
-    Math.sin(stroke - 1.3) * 0.019 * kicking * softness,
-  );
-  bend(
-    bones,
-    "spine",
-    pitchAxis,
-    Math.sin(stroke - 1.9) * 0.021 * kicking * softness,
-  );
+  bend(bones, "spineMid", pitchAxis, Math.sin(stroke - 1.3) * 0.019 * wave);
+  bend(bones, "spine", pitchAxis, Math.sin(stroke - 1.9) * 0.021 * wave);
   bend(bones, "head", turnAxis, motion.turn * 0.033);
   bend(bones, "neck", turnAxis, motion.turn * 0.025);
   bend(bones, "chest", turnAxis, motion.turn * 0.02);
@@ -183,8 +236,7 @@ export const updateSwimMotion = (
       bones,
       name,
       pitchAxis,
-      -pitchLead * 0.08 +
-        Math.sin(stroke - 2.4 - index * 0.45) * 0.018 * activity * softness,
+      -pitchLead * 0.08 + Math.sin(stroke - 2.4 - index * 0.45) * 0.018 * wave,
     );
   }
   for (const [index, name] of tuftBones.entries())
@@ -193,6 +245,6 @@ export const updateSwimMotion = (
       name,
       pitchAxis,
       Math.sin(time * 2.3 - index - motion.tailTurn * 0.4) *
-        (0.009 + activity * 0.01),
+        (0.009 + motion.effort * 0.01),
     );
 };

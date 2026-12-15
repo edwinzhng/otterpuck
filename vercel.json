@@ -36,6 +36,15 @@
       ]
     },
     {
+      "source": "/chunk-([a-z0-9]{8}).(js|css)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
       "source": "/(models|art|audio)/(.*)",
       "headers": [
         {

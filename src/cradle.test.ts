@@ -161,7 +161,7 @@ test("the entire resting blade lies flat at tile height", (): void => {
   }
 });
 
-test("charged shots draw behind the blade and fly straight through one clean arc without tumble or rebound", (): void => {
+test("charged shots draw behind the blade and fly straight on edge until contact", (): void => {
   for (const hand of ["right", "left"] as const) {
     for (const backhand of [false, true]) {
       for (const power of [0.22, 1]) {
@@ -196,15 +196,13 @@ test("charged shots draw behind the blade and fly straight through one clean arc
           expect(puck.position.x).toBeCloseTo(origin.x, 6);
           expect(puck.position.z).toBeLessThanOrEqual(previous.z + 0.000001);
           const normal = new Vector3(0, 1, 0).applyQuaternion(puck.orientation);
-          if (puck.flightOrientation)
+          if (puck.flightOrientation) {
             expect(
               puck.orientation.angleTo(puck.flightOrientation),
-            ).toBeLessThan(
-              puck.velocity.y < 0 && puck.position.y < 0.14 ? Math.PI : 0.001,
-            );
-          if (state.shots > 0 && puck.position.y > 0.14)
+            ).toBeLessThan(0.001);
             expect(Math.abs(normal.y)).toBeLessThan(0.001);
-          expect(puck.angularVelocity.length()).toBe(0);
+            expect(puck.angularVelocity.length()).toBe(0);
+          }
           if (player.shotTime > 0.14 && player.shotTime < 0.25) {
             // Follow-through stays in the shot's frame while the swimmer turns.
             const tipDirection = bladePoint(player, STICK_TIP)
@@ -220,15 +218,20 @@ test("charged shots draw behind the blade and fly straight through one clean arc
           path.peak = Math.max(path.peak, puck.position.y);
           if (state.shots === 0) continue;
           if (puck.velocity.y < 0) path.descending = true;
-          if (path.descending)
+          if (path.descending && !path.landed)
             expect(puck.position.y).toBeLessThanOrEqual(previous.y + 0.000001);
-          if (path.descending && puck.position.y === PUCK_HEIGHT)
+          if (path.descending && !puck.flightOrientation && !path.landed) {
+            expect(Math.abs(normal.y)).toBeLessThan(0.001);
+            expect(puck.angularVelocity.length()).toBeGreaterThan(0);
             path.landed = true;
-          if (path.landed) expect(puck.velocity.y).toBe(0);
+          }
         }
         expect(state.shots).toBe(1);
         expect(path.peak).toBeGreaterThan(0.14);
         expect(path.landed).toBe(true);
+        expect(state.puck.position.y).toBeCloseTo(PUCK_HEIGHT, 6);
+        expect(state.puck.angularVelocity.length()).toBe(0);
+        expect(state.puck.velocity.y).toBe(0);
         expect(path.maxStep).toBeLessThan(0.05);
       }
     }

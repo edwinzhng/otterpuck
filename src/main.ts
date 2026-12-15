@@ -2,7 +2,10 @@ import { inject } from "@vercel/analytics";
 import { ARENA_IDS, isArenaId } from "./arena-catalog";
 import { createAudio, type PoolAudio } from "./audio";
 import { createAudioEventTracker } from "./audio-events";
-import { createBackgroundTransition } from "./background-transition";
+import {
+  allowBackgroundRotation,
+  createBackgroundTransition,
+} from "./background-transition";
 import { loadCharacter } from "./character-assets";
 import { randomOpponent } from "./characters";
 import { createGameTransition } from "./game-transition";
@@ -568,7 +571,7 @@ const boot = async (): Promise<void> => {
     world.renderer.domElement,
   );
   const backgroundRotation = window.setInterval((): void => {
-    if (!isHome() || rotatingBackground) return;
+    if (!isHome() || rotatingBackground || !allowBackgroundRotation()) return;
     const index = ARENA_IDS.indexOf(world.arena?.id ?? "tropical");
     const next = ARENA_IDS[(index + 1) % ARENA_IDS.length];
     if (!next) return;
@@ -598,15 +601,6 @@ const boot = async (): Promise<void> => {
   getElement("#learn-button", HTMLButtonElement).disabled = false;
   getElement("#boot-cover", HTMLElement).classList.add("ready");
   setTimeout((): void => getElement("#boot-cover", HTMLElement).remove(), 400);
-  const preparePreviews = (): void => {
-    if (app.phase !== "menu") return;
-    void import("./arena-previews")
-      .then(({ showArenaPreviews }): Promise<void> => showArenaPreviews())
-      .catch(console.warn);
-  };
-  if ("requestIdleCallback" in window)
-    window.requestIdleCallback(preparePreviews);
-  else setTimeout(preparePreviews, 500);
   multiplayer = bindMultiplayer({
     cancelPreparation: gameTransition.cancel,
     handedness: () => ui.handedness,

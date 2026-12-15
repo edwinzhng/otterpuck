@@ -77,6 +77,8 @@ export const createAudio = (): PoolAudio => {
   };
   const selectedMusic = (): MusicName =>
     sound.musicScene === "menu" ? menuTracks[menuTrack] : gameTracks[gameTrack];
+  const musicEnabled = (): boolean =>
+    sound.enabled && sound.music && sound.musicVolume > 0;
   const musicLevel = (ducked = sound.musicDucked): number =>
     sound.musicVolume * 0.42 * 0.56 * (ducked ? 0.6 : 1);
   const setMusicDuck = (ducked: boolean, delay = 0): void => {
@@ -193,10 +195,7 @@ export const createAudio = (): PoolAudio => {
   const syncPlayback = (fadeSeconds = 1): void => {
     if (sound.disposed) return;
     const wanted =
-      sound.enabled &&
-      sound.music &&
-      sound.musicScene !== "off" &&
-      !document.hidden;
+      musicEnabled() && sound.musicScene !== "off" && !document.hidden;
     if (!wanted) {
       stopMusic();
       return;
@@ -233,7 +232,6 @@ export const createAudio = (): PoolAudio => {
     sound.musicScene = "game";
     syncPlayback(0);
   };
-  loadTrack(musicTracks[menuTracks[menuTrack]]);
   document.addEventListener(
     "visibilitychange",
     (): void => {
@@ -270,8 +268,10 @@ export const createAudio = (): PoolAudio => {
     setVolume: (kind, volume): void => {
       const level = Math.max(0, Math.min(1, volume));
       if (kind === "music") {
+        const wasEnabled = musicEnabled();
         sound.musicVolume = level;
         musicGain.gain.setTargetAtTime(musicLevel(), context.currentTime, 0.04);
+        if (wasEnabled !== musicEnabled()) syncPlayback();
       } else
         effects.gain.setTargetAtTime(level * 0.85, context.currentTime, 0.04);
     },
@@ -289,7 +289,7 @@ export const createAudio = (): PoolAudio => {
       sound.musicScene = "off";
       if (playing) gameTrack = 0;
       if (playing) {
-        if (sound.music) loadTrack(musicTracks.game);
+        if (musicEnabled()) loadTrack(musicTracks.game);
         const now = context.currentTime;
         for (const music of Object.values(musicTracks)) {
           music.gain.gain.cancelScheduledValues(now);

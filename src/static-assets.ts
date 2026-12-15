@@ -36,8 +36,9 @@ export const serveAsset = async (
   root: string,
   request: Request,
 ): Promise<Response> => {
-  const pathname = new URL(request.url).pathname;
-  const versioned = new URL(request.url).searchParams.has("v");
+  const { pathname, searchParams } = new URL(request.url);
+  const versioned =
+    searchParams.has("v") || /^\/chunk-[a-z0-9]{8}\.(js|css)$/.test(pathname);
   const safePath = pathname === "/" ? "index.html" : pathname.slice(1);
   if (safePath.includes(".."))
     return new Response("Not found", { status: 404 });

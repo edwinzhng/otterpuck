@@ -26,6 +26,21 @@ const materialsOf = (model: Object3D): Map<string, Material> => {
   return materials;
 };
 
+test("portraits use the original bare paws and leave the equipment source intact", async (): Promise<void> => {
+  for (const species of CHARACTER_SPECIES) {
+    const { scene } = await loadCharacterModel(species);
+    const model = createCharacterModel(scene, species);
+    for (const side of ["L", "R"]) {
+      for (const part of ["Mitten", "Cuff"]) {
+        const name = `GripPaw${side}${part}`;
+        expect(model.getObjectByName(name)?.visible).toBe(false);
+        expect(scene.getObjectByName(name)?.visible).toBe(true);
+      }
+    }
+    disposeCharacterMaterials(model);
+  }
+});
+
 test.each([...CHARACTER_SPECIES])(
   "%s can wear either team's equipment without changing its body or source",
   async (species): Promise<void> => {
@@ -57,6 +72,9 @@ test.each([...CHARACTER_SPECIES])(
       if (name === "Cap") {
         expect(b.color.getHex()).toBe(0x24313b);
         expect(w.color.getHex()).toBe(0xecf0ed);
+      } else if (name === "Cap number") {
+        expect(b.color.getHex()).toBe(original);
+        expect(w.color.getHex()).toBe(0x24313b);
       } else if (["Team", "Mitten"].includes(name)) {
         expect(b.color.getHex()).toBe(CHARACTER_EQUIPMENT[species]);
         expect(w.color.getHex()).toBe(CHARACTER_EQUIPMENT[species]);
