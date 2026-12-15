@@ -189,16 +189,21 @@ test("the elbow settles at the same rate across frame rates while the palm track
     return arm.mesh.localToWorld(midpoint);
   };
   const grip = arm.paw.localToWorld(arm.grip.clone());
-  const sample = (time: number): Vector3 => {
+  const sample = (time: number, reverseCurl = 0): Vector3 => {
     updateFirstPersonArms(avatar.firstPersonArms, camera, {
       time,
       phase: 0,
       effort: 0,
+      reverseCurl,
     });
     expect(center(1).distanceTo(grip)).toBeLessThan(0.00001);
     return center(0.52);
   };
   const settled = sample(0);
+  const bend = sample(0, 1).x - settled.x;
+  expect(bend).toBeGreaterThan(0.06);
+  expect(bend).toBeLessThan(0.13);
+  expect(sample(0).distanceTo(settled)).toBeLessThan(0.00001);
   const turn = (fps: number): Vector3 => {
     camera.rotation.y = player.yaw + 0.1;
     sample(1);

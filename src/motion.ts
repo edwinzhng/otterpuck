@@ -7,6 +7,7 @@ import {
   Quaternion,
   Vector3,
 } from "three";
+import { CURL_TURN_SPEED, smoothMotion } from "./stick";
 import { angleDifference, clamp, type Player } from "./types";
 
 // Match the slope of each branch across a band on either side of the limit.
@@ -27,6 +28,7 @@ export type SwimMotion = {
   time: number | undefined;
   yaw: number | undefined;
   turn: number;
+  reverseCurl: number;
   tailTurn: number;
   speed: number;
   acceleration: number;
@@ -75,6 +77,7 @@ export const createSwimMotion = (
     time: undefined,
     yaw: undefined,
     turn: 0,
+    reverseCurl: 0,
     tailTurn: 0,
     speed: 0,
     acceleration: 0,
@@ -136,6 +139,7 @@ export const updateSwimMotion = (
   motion.acceleration += (acceleration - motion.acceleration) * follow;
   motion.speed = speed;
   motion.turn += (turn - motion.turn) * follow;
+  motion.reverseCurl = smoothMotion(-player.curlTurnSpeed / CURL_TURN_SPEED);
   motion.tailTurn += (motion.turn - motion.tailTurn) * (1 - Math.exp(-4 * dt));
   motion.pitch += (player.bodyPitch - motion.pitch) * (1 - Math.exp(-12 * dt));
   motion.bank +=

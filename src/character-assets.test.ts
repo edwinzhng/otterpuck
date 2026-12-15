@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  Box3,
   type Material,
   Mesh,
   MeshStandardMaterial,
@@ -25,6 +26,22 @@ const materialsOf = (model: Object3D): Map<string, Material> => {
   });
   return materials;
 };
+
+test.each([...CHARACTER_SPECIES])(
+  "%s keeps the team-colored cap number off its teeth and whiskers",
+  async (species): Promise<void> => {
+    const { scene } = await loadCharacterModel(species);
+    const cap = new Box3();
+    const digits = new Box3();
+    scene.traverse((object): void => {
+      if (!(object instanceof Mesh)) return;
+      if (object.material.name === "Cap") cap.expandByObject(object);
+      if (object.material.name === "Cap number") digits.expandByObject(object);
+    });
+    expect(digits.isEmpty()).toBe(false);
+    expect(cap.containsBox(digits)).toBe(true);
+  },
+);
 
 test("portraits use the original bare paws and leave the equipment source intact", async (): Promise<void> => {
   for (const species of CHARACTER_SPECIES) {

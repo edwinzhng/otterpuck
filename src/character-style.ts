@@ -87,8 +87,8 @@ float detailFade = 1. - smoothstep(.0015, .008, length(fwidth(vCoatPosition)));
 vec3 paint = coatPaint(vCoatPosition);
 float relief = paint.y;
 float wash = mix(paint.x,paint.z,.34 * detailFade);
-diffuseColor.rgb *= mix(vec3(.73,.72,.87), vec3(1.27,1.22,1.06), wash);
-diffuseColor.rgb *= 1. + (relief - .5) * .30 * detailFade;`,
+diffuseColor.rgb *= mix(vec3(.86,.87,.93), vec3(1.21,1.17,1.08), wash);
+diffuseColor.rgb *= 1. + (relief - .5) * .22 * detailFade;`,
             )
             .replace(
               "#include <normal_fragment_maps>",
@@ -115,6 +115,12 @@ vec3 getGradientIrradiance(vec3 surfaceNormal, vec3 lightDirection) {
 float facing = clamp(dot(nonPerturbedNormal, eye), 0., 1.);
 float edge = clamp(fwidth(facing) * 1.8, .105, .31);
 float ink = 1. - smoothstep(edge * .48, edge + .09, facing);
+${
+  coat
+    ? `vec3 bounce = diffuseColor.rgb * .24 + vec3(.009,.011,.014);
+  outgoingLight += bounce * (1. - min(outgoingLight, vec3(1.)));`
+    : ""
+}
 #if NUM_DIR_LIGHTS > 0
   vec3 key = directionalLights[0].direction;
   float backlight = smoothstep(-.45,.8,dot(normal, key));
@@ -132,7 +138,7 @@ outgoingLight = mix(outgoingLight, outgoingLight * vec3(.14,.12,.19) + vec3(.008
         );
     };
     material.customProgramCacheKey = (): string =>
-      `otterpuck-painted-surface-7:${coat ? species : "plain"}:${satin}`;
+      `otterpuck-painted-surface-8:${coat ? species : "plain"}:${satin}`;
     material.name = source.name;
     material.userData = { ...source.userData };
     converted.set(source, material);

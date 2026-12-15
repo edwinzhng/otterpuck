@@ -48,6 +48,7 @@ import {
   bladePoint,
   CRADLE_APPROACH,
   CURL_APPROACH,
+  CURL_TURN_SPEED,
   mirrorBladePoint,
   puckSeat,
   REST_BLADE_YAW,
@@ -484,7 +485,6 @@ const updateStamina = (rules: Rules, player: Player, dt: number): void => {
   );
 };
 
-const CURL_TURN_SPEED = 2.795;
 const FREE_SWIM_TURN_SPEED = 3.6;
 const TURN_RELEASE_RESPONSE = 18;
 const HARD_TURN_RATE = 2.6;

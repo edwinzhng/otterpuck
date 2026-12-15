@@ -20,6 +20,8 @@ export const HOOK_ROOT = new Vector3(-0.12, 0, 0.058);
 export const INSIDE_NORMAL = new Vector3(0.007, 0, -0.034).normalize();
 export const CRADLE_APPROACH = 0.24;
 export const CURL_APPROACH = 0.045;
+export const CURL_TURN_SPEED = 2.795;
+const REVERSE_HOOK_ANGLE = Math.PI / 20;
 export const SWERVE_PULL_DURATION = 0.168;
 export const SWERVE_EXTEND_DURATION = 0.22;
 export const bladeMirror = (player: Player): number => -handSide(player);
@@ -130,9 +132,10 @@ export const updateBladePose = (player: Player, dt: number): void => {
       : player.cradle?.kind === "dummy"
         ? player.cradle.turnDirection * extension
         : player.dummy || player.lateral;
+  // Keep the handle just outside the puck so the inside edge pulls through the turn.
   const desired =
     player.curl < 0
-      ? reverseBladeYaw(player) * bladeMirror(player)
+      ? reverseBladeYaw(player) * bladeMirror(player) - REVERSE_HOOK_ANGLE
       : REST_BLADE_YAW + sideways * 0.42;
   const response =
     player.dummy !== 0

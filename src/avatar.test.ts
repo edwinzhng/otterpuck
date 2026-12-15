@@ -400,6 +400,36 @@ test("the stroke eases into a sprint and resumes after an off-camera turn withou
   );
 });
 
+test("reverse curls bend the elbow outside the shoulder-to-grip line for either paw", async (): Promise<void> => {
+  const proxy = await loadFirstPersonModel();
+  for (const species of CHARACTER_SPECIES) {
+    const asset = await loadCharacterModel(species);
+    for (const hand of ["left", "right"] as const) {
+      const view = createSwimmerView(proxy.scene, 0, new Scene());
+      const avatar = createAvatar(asset.scene, asset.animations);
+      view.avatar = avatar;
+      const state = createSimulation("2-3-1", "2-3-1", "playground", 180, hand);
+      const player = state.players[0];
+      const arm = avatar.arms.get(hand === "right" ? "R" : "L");
+      if (!arm) throw new Error("Arm missing");
+      const controls = { ...freshControls(), curl: -1 };
+      for (let frame = 0; frame < 120; frame++) {
+        stepSimulation(state, controls, STEP);
+        poseSwimmer(view, player, state.time, true, 1, false);
+      }
+      const shoulder = arm.upper.getWorldPosition(new Vector3());
+      const elbow = arm.lower.getWorldPosition(new Vector3());
+      const paw = arm.paw.getWorldPosition(new Vector3());
+      const bend = elbow
+        .sub(shoulder.lerp(paw, 0.5))
+        .applyAxisAngle(new Vector3(0, 1, 0), -player.yaw);
+      expect(bend.x * (hand === "right" ? 1 : -1), species).toBeGreaterThan(
+        0.02,
+      );
+    }
+  }
+});
+
 test("characters retain stick grip, shoulder origins and floor clearance", async (): Promise<void> => {
   const proxy = await loadFirstPersonModel();
   for (const species of CHARACTER_SPECIES) {

@@ -28,7 +28,7 @@ import {
 } from "./motion";
 import { SwimmerRoot, shareCharacterSkeleton } from "./skeletons";
 import { STICK_GRIP, smoothMotion } from "./stick";
-import { clamp, FLOOR_HEIGHT, type Player } from "./types";
+import { clamp, FLOOR_HEIGHT, handSide, type Player } from "./types";
 
 type Arm = {
   upper: Bone;
@@ -143,6 +143,7 @@ const freeRest = new Vector3();
 const freeTarget = new Vector3();
 const chestUp = new Vector3(0, 0, 1);
 const elbowLift = new Vector3();
+const outsideElbow = new Vector3();
 
 const aimBone = (bone: Bone, direction: Vector3): void => {
   if (!bone.parent) return;
@@ -155,14 +156,26 @@ const aimBone = (bone: Bone, direction: Vector3): void => {
   );
 };
 
-const reach = (arm: Arm, target: Vector3, floorReach = 0): void => {
+// Reserve horizontal reach for the bend without lifting the paw off the handle.
+const reverseReach = (curl: number): number => 1 - curl * 0.14;
+
+const reach = (
+  root: SwimmerRoot,
+  arm: Arm,
+  target: Vector3,
+  floorReach = 0,
+  curl = 0,
+): void => {
   const parent = arm.upper.parent;
   if (!parent) return;
   const start = reachStart.setFromMatrixPosition(arm.upper.matrixWorld);
   const delta = reachDelta.copy(target).sub(start);
+  const ratio = reverseReach(curl);
+  const span = curl
+    ? Math.hypot(delta.x / ratio, delta.y, delta.z / ratio)
+    : delta.length();
   const extension =
-    delta.length() /
-    ((arm.upperLength + arm.lowerLength) * (0.995 - floorReach * 0.021));
+    span / ((arm.upperLength + arm.lowerLength) * (0.995 - floorReach * 0.021));
   // Ease through full extension so the elbow does not snap straight at the reach limit.
   const stretch = easeMinimum(extension, 1, 0.18);
   const upperLength = arm.upperLength * stretch;
@@ -179,6 +192,12 @@ const reach = (arm: Arm, target: Vector3, floorReach = 0): void => {
   if (floorReach && parent.parent) {
     elbowLift.copy(chestUp).transformDirection(parent.parent.matrixWorld);
     pole.addScaledVector(elbowLift, floorReach * 0.58);
+  }
+  if (curl) {
+    outsideElbow
+      .set(Math.sign(arm.restShoulder.x), 0.24, 0)
+      .applyQuaternion(root.quaternion);
+    pole.lerp(outsideElbow, curl);
   }
   pole.projectOnPlane(direction).normalize();
   const along =
@@ -202,6 +221,11 @@ const reach = (arm: Arm, target: Vector3, floorReach = 0): void => {
       .applyMatrix3(reachMatrix.setFromMatrix4(arm.lower.parent.matrixWorld))
       .length();
     arm.lower.scale.y = stretch / inheritedScale;
+    if (curl) {
+      // The upper arm's length scale otherwise widens the bent forearm.
+      arm.lower.scale.x = 1 + curl * (inheritedScale / stretch - 1);
+      arm.lower.scale.z = Math.sqrt(arm.lower.scale.x);
+    }
     arm.lower.updateWorldMatrix(false, false);
   }
   if (arm.paw.parent)
@@ -235,12 +259,15 @@ export const poseAvatar = (
   const floorApproach = 1 - clamp((root.position.y - FLOOR_HEIGHT) / 0.4, 0, 1);
   const bottom =
     floorApproach * (1 - clamp(Math.abs(player.bodyPitch) / 0.6, 0, 1));
+  const reverse = motion.reverseCurl * bottom;
+  // Higher shoulders need more torso rotation to keep the mask clear of the puck.
+  const torsoTurn = handSide(player) * reverse * avatar.floorLift * 4;
   const upWeight = motion.actions.get("SwimUp")?.getEffectiveWeight() ?? 0;
   const downWeight = motion.actions.get("SwimDown")?.getEffectiveWeight() ?? 0;
   const sprintWeight = motion.actions.get("Sprint")?.getEffectiveWeight() ?? 0;
   model.rotation.set(
     (motion.pitch - (upWeight - downWeight) * 0.72) * (1 - bottom),
-    -motion.turn * 0.018,
+    torsoTurn - motion.turn * 0.018,
     motion.bank * (1 - bottom * 0.7),
   );
   // Keep clearance from the fixed gameplay grip when the body pitches or banks.
@@ -268,11 +295,12 @@ export const poseAvatar = (
   if (!arm) return;
   // Lead with the clavicle on long, flat reaches so the elbow can stay bent above the tiles.
   const floorReach = Number.isFinite(avatar.maxArmStretch) ? 0 : bottom;
-  if (floorReach && arm.upper.parent) {
+  const shoulderLead = Math.max(floorReach, reverse);
+  if (shoulderLead && arm.upper.parent) {
     arm.upper.parent.quaternion.premultiply(
       aimRotation.setFromAxisAngle(
         chestUp,
-        (side === "R" ? 1 : -1) * 0.58 * floorReach,
+        handSide(player) * 0.58 * shoulderLead,
       ),
     );
   }
@@ -289,9 +317,9 @@ export const poseAvatar = (
   const maximumReach =
     (arm.upperLength + arm.lowerLength) *
     Math.min(3 - 0.42 * floorReach, avatar.maxArmStretch);
-  const horizontalReach = Math.sqrt(
-    Math.max(0.001, maximumReach ** 2 - delta.y ** 2),
-  );
+  const horizontalReach =
+    reverseReach(reverse) *
+    Math.sqrt(Math.max(0.001, maximumReach ** 2 - delta.y ** 2));
   const horizontalDistance = Math.hypot(delta.x, delta.z);
   if (horizontalDistance > horizontalReach) {
     root.position.add(
@@ -322,7 +350,7 @@ export const poseAvatar = (
   // Until the body settles only the shoulder and head chains need world transforms.
   root.updatePose();
   keepFinsAboveFloor(avatar.finClearance, viewYaw);
-  reach(arm, target, floorReach);
+  reach(root, arm, target, floorReach, reverse);
   const freeArm = avatar.arms.get(side === "R" ? "L" : "R");
   if (freeArm) {
     const stroke = motion.phase * Math.PI * 2;
@@ -341,6 +369,6 @@ export const poseAvatar = (
     freeRest.copy(freeArm.restShoulder).applyMatrix4(model.matrixWorld);
     freeTarget.addScaledVector(freeShoulder.sub(freeRest), follow);
     freeTarget.y = easeMinimum(freeTarget.y, 0.055, 0.014);
-    reach(freeArm, freeTarget);
+    reach(root, freeArm, freeTarget);
   }
 };

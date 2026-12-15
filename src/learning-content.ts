@@ -12,13 +12,24 @@ export const lessonIds = [
 
 export type LessonId = (typeof lessonIds)[number];
 
+export const curlGuides = {
+  curl: {
+    right: { direction: "right", image: "curl" },
+    left: { direction: "left", image: "curl-left" },
+  },
+  reverse: {
+    right: { direction: "left", image: "reverse" },
+    left: { direction: "right", image: "reverse-left" },
+  },
+} as const;
+
 type LessonContent = {
   title: string;
   text: string;
   desktop: string;
   hint: string;
   touch: string;
-  image?: string;
+  image?: "dummy" | "shot" | keyof typeof curlGuides;
 };
 
 export const lessons: Record<LessonId, LessonContent> = {
@@ -65,7 +76,7 @@ export const lessons: Record<LessonId, LessonContent> = {
     text: "Stop swimming, then turn {reverseDirection} for one full reverse curl.",
     desktop: "Release [[W]] · turn {reverseDirection}",
     touch: "Release the joystick · swipe {reverseDirection}",
-    image: "curl",
+    image: "reverse",
   },
   dummy: {
     title: "Dummy",

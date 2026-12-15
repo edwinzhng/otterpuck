@@ -76,6 +76,11 @@ test("both curls engage promptly and cradle the puck on the inside throughout a 
           const grip = bladePoint(player, STICK_GRIP)
             .sub(player.position)
             .applyAxisAngle(new Vector3(0, 1, 0), -player.yaw);
+          const puck = state.puck.position
+            .clone()
+            .sub(player.position)
+            .applyAxisAngle(new Vector3(0, 1, 0), -player.yaw);
+          expect((grip.x - puck.x) * handSide(player)).toBeGreaterThan(0);
           expect(grip.x * handSide(player)).toBeGreaterThan(0.27);
           expect(grip.x * handSide(player)).toBeLessThan(0.36);
         }

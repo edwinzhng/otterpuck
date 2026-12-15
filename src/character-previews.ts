@@ -35,12 +35,18 @@ const observed = new WeakSet<Element>();
 const visible = new WeakSet<Element>();
 let rendering: Promise<void> | undefined;
 
-const posePortraitArms = (model: Object3D): void => {
+const posePortrait = (model: Object3D, species: CharacterSpecies): Vector3 => {
   const bones = new Map<string, Bone>();
   model.traverse((object): void => {
     if (object instanceof Bone)
       bones.set(object.name.replaceAll(".", ""), object);
   });
+  const head = bones.get("head");
+  const upright = Math.PI / 2 - 0.055;
+  model.rotation.x = upright;
+  head?.rotation.set(-upright, 0.2, 0, "YXZ");
+  model.updateMatrixWorld(true);
+
   const aim = (bone: Bone, direction: Vector3): void => {
     if (!bone.parent) return;
     const local = direction
@@ -52,40 +58,39 @@ const posePortraitArms = (model: Object3D): void => {
     );
     bone.updateMatrixWorld(true);
   };
+  const wide = species === "walrus";
   for (const [side, suffix] of [
     [-1, "L"],
     [1, "R"],
   ] as const) {
-    const upper = bones.get(`arm${suffix}`),
+    const shoulder = bones.get(`shoulder${suffix}`),
+      upper = bones.get(`arm${suffix}`),
       lower = bones.get(`forearm${suffix}`),
       paw = bones.get(`paw${suffix}`);
-    if (!upper || !lower || !paw) continue;
-    const start = upper.getWorldPosition(new Vector3());
-    const middle = lower.getWorldPosition(new Vector3());
-    const end = paw.getWorldPosition(new Vector3());
-    const a = start.distanceTo(middle),
-      b = middle.distanceTo(end);
-    const distance = (a + b) * 0.98;
-    const direction = new Vector3(side * 0.22, -0.98, -0.08).normalize();
-    const pole = new Vector3(side, 0, 0).projectOnPlane(direction).normalize();
-    const along = (a * a - b * b + distance * distance) / (2 * distance);
-    const elbow = start
-      .clone()
-      .addScaledVector(direction, along)
-      .addScaledVector(pole, Math.sqrt(Math.max(0, a * a - along * along)));
-    const target = start.clone().addScaledVector(direction, distance);
-    aim(upper, elbow.clone().sub(start));
-    aim(lower, target.clone().sub(elbow));
-    if (paw.parent) paw.position.copy(paw.parent.worldToLocal(target.clone()));
-    aim(paw, direction);
+    if (!shoulder || !upper || !lower || !paw) continue;
+    // The swimming rig anchors each paw to the chest for stick control.
+    // On the portrait clone it should follow the forearm through the entire pose.
+    lower.attach(paw);
+    aim(shoulder, new Vector3(side, wide ? -0.1 : -0.46, -0.24));
+    aim(
+      upper,
+      new Vector3(side * (wide ? 0.43 : 0.19), -1, wide ? -0.9 : -0.14),
+    );
+    aim(
+      lower,
+      new Vector3(side * (wide ? 0.1 : -0.09), -1, wide ? -1.08 : -0.32),
+    );
   }
-  model.updateMatrixWorld(true);
+  const center = new Vector3();
+  return head
+    ? head.getWorldPosition(center)
+    : new Box3().setFromObject(model, true).getCenter(center);
 };
 
 const renderPortraits = async (): Promise<void> => {
   await Promise.all(
     [...pending].map(async (species): Promise<void> => {
-      const cacheKey = await previewCacheKey(`portrait-v4-${species}`, [
+      const cacheKey = await previewCacheKey(`portrait-v6-${species}`, [
         `/models/characters/${species}.glb`,
       ]);
       cacheKeys.set(species, cacheKey);
@@ -127,22 +132,7 @@ const renderPortraits = async (): Promise<void> => {
         const model = createCharacterModel(asset.scene, species);
         try {
           applyCharacterVisorReflection(model, reflection.texture);
-          model.rotation.x = Math.PI / 2;
-          model.traverse((object): void => {
-            if (object instanceof Bone && object.name === "head")
-              object.quaternion.setFromAxisAngle(
-                new Vector3(1, 0, 0),
-                -Math.PI / 2,
-              );
-          });
-          model.updateMatrixWorld(true);
-          posePortraitArms(model);
-          const bounds = new Box3().setFromObject(model, true);
-          const center = bounds.getCenter(new Vector3());
-          model.traverse((object): void => {
-            if (object instanceof Bone && object.name === "head")
-              object.getWorldPosition(center);
-          });
+          const center = posePortrait(model, species);
           center.y += species === "walrus" ? -0.025 : 0.015;
           const height = species === "walrus" ? 0.45 : 0.36;
           const camera = new OrthographicCamera(
@@ -153,8 +143,9 @@ const renderPortraits = async (): Promise<void> => {
             0.01,
             20,
           );
-          camera.position.copy(center).add(new Vector3(1.4, 0.25, -2.4));
+          camera.position.copy(center).add(new Vector3(0.9, 0.145, -2.64));
           camera.lookAt(center);
+          camera.translateX(species === "walrus" ? 0.003 : 0.01);
           const scene = new Scene();
           scene.add(model, new HemisphereLight(0xe9f8ff, 0x8793ac, 0.85));
           const keyLight = new DirectionalLight(0xffedd7, 2.65);

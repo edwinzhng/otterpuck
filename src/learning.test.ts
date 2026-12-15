@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { curlGuides, lessons } from "./learning-content";
 import {
   advanceProgress,
   beginProgress,
@@ -8,6 +9,7 @@ import {
   savedLesson,
 } from "./learning-progress";
 import { prepareLesson } from "./learning-setup";
+import { runtimeContent } from "./offline-assets";
 import {
   createSimulation,
   resetPracticePuck,
@@ -119,6 +121,33 @@ test("hints appear after ten active seconds and reset for a fresh attempt", (): 
   const retry = beginProgress(state);
   expect(lessonFeedback(retry, 30, 0).hint).toBe(false);
   expect(lessonFeedback(retry, 30, 0).success).toBe(false);
+});
+test("curl lessons load the matching paw and accept the instructed input", (): void => {
+  for (const hand of ["right", "left"] as const) {
+    for (const id of ["curl", "reverse"] as const) {
+      const { image, direction } = curlGuides[id][hand];
+      expect(lessons[id].image).toBe(id);
+      expect(image).toBe(hand === "left" ? `${id}-left` : id);
+      expect(runtimeContent).toContain(`/art/learn/${image}-toon-v1.webp`);
+      const state = createSimulation("2-3-1", "2-3-1", "playground", 180, hand);
+      prepareLesson(state, id);
+      const progress = beginProgress(state);
+      const controls = freshControls();
+      const turnTo = (fraction: number): void => {
+        while (state.time < 4 && progress.value < fraction) {
+          controls.yawDelta = direction === "right" ? -0.02 : 0.02;
+          stepSimulation(state, controls, STEP);
+          advanceProgress(id, progress, state);
+        }
+        expect(progress.value).toBeGreaterThanOrEqual(fraction);
+      };
+      turnTo(0.25);
+      expect(Math.sign(state.puck.position.x)).toBe(
+        direction === "right" ? 1 : -1,
+      );
+      turnTo(1);
+    }
+  }
 });
 test("each curl requires 360 degrees in the correct direction", (): void => {
   for (const [id, direction] of [

@@ -216,7 +216,7 @@ const inverse = new Matrix4();
 export const updateFirstPersonArms = (
   parts: Map<string, FirstPersonArm>,
   camera: PerspectiveCamera,
-  motion: Pick<SwimMotion, "phase" | "effort" | "time">,
+  motion: Pick<SwimMotion, "phase" | "effort" | "time" | "reverseCurl">,
 ): void => {
   camera.updateMatrixWorld();
   for (const arm of parts.values()) {
@@ -241,7 +241,11 @@ export const updateFirstPersonArms = (
     point.y *= 0.55;
     middle.add(point.clampLength(0, 0.065));
     const stroke = Math.sin(motion.phase * Math.PI * 2);
-    middle.x += arm.side * (0.072 + stroke * (0.004 + motion.effort * 0.014));
+    middle.x +=
+      arm.side *
+      (0.072 +
+        motion.reverseCurl * 0.205 +
+        stroke * (0.004 + motion.effort * 0.014));
     start.applyMatrix4(camera.matrixWorld);
     middle.applyMatrix4(camera.matrixWorld);
     middle.y = easeMinimum(middle.y - 0.012, 0.09, 0.03);
