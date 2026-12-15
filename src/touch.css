@@ -342,6 +342,11 @@ body:not(.touch-mode) .touch-help {
 .touch-mode .menu-header .button {
   min-width: 48px;
 }
+@media (max-width: 370px) {
+  .touch-mode .wordmark {
+    font-size: 6vw;
+  }
+}
 .touch-mode .lobby-screen {
   left: max(20px, env(safe-area-inset-left));
   right: max(20px, env(safe-area-inset-right));
@@ -395,7 +400,8 @@ body:not(.touch-mode) .touch-help {
     top: 70px;
   }
   .touch-mode .setup-screen {
-    grid-template-columns: 1fr minmax(260px, 42%);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 42%);
   }
   .touch-mode .setup-panel {
     padding: 15px;
@@ -403,9 +409,7 @@ body:not(.touch-mode) .touch-help {
   }
   .touch-mode .selected-map {
     min-height: 0;
-    height: 100%;
-  }
-  .touch-mode .map-cards {
+    width: 100%;
     height: 100%;
   }
   .touch-mode .mode-list {

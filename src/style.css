@@ -514,6 +514,31 @@ legend {
   line-height: 1.15;
   letter-spacing: -0.4px;
 }
+@container (orientation: portrait) and (max-width: 810px) {
+  .map-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(4, minmax(0, 1fr));
+    width: min(96%, calc((100cqh - 65px) * 0.7));
+    height: min(192cqw, calc(100cqh - 65px));
+    aspect-ratio: auto;
+  }
+  .map-card strong {
+    font-size: clamp(12px, 4cqw, 20px);
+  }
+}
+@container (orientation: landscape) and (max-height: 430px) {
+  .map-screen h1 {
+    font-size: 24px;
+  }
+  .map-cards {
+    width: min(96%, calc((100cqh - 54px) * 3));
+    aspect-ratio: 3 / 1;
+    gap: 10px;
+  }
+  .map-card strong {
+    font-size: clamp(13px, 2.25cqw, 18px);
+  }
+}
 .city-card {
   background: #464071;
 }
@@ -1411,15 +1436,6 @@ legend {
     padding: 20px;
     gap: 17px;
   }
-  .map-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: repeat(4, minmax(0, 1fr));
-    width: min(96%, calc((100cqh - 65px) / 2));
-    aspect-ratio: 1 / 2;
-  }
-  .map-card strong {
-    font-size: clamp(12px, 3.6vw, 20px);
-  }
   .mode-list {
     width: 330px;
   }
@@ -2042,7 +2058,7 @@ body:not(.touch-mode) .hud-actions > button {
   flex-shrink: 0;
   margin-bottom: 0;
 }
-@media (max-width: 600px) {
+@media (max-width: 600px) and (orientation: portrait) {
   .character-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: repeat(4, minmax(0, 1fr));
@@ -2054,7 +2070,7 @@ body:not(.touch-mode) .hud-actions > button {
     gap: 10px;
   }
   .character-screen h1 {
-    font-size: 26px;
+    font-size: min(7vw, 26px);
   }
   #mp-character-dialog {
     padding: 16px;
@@ -2084,7 +2100,7 @@ body:not(.touch-mode) .hud-actions > button {
   height: 100%;
   object-fit: contain;
 }
-@media (max-height: 480px) and (min-width: 601px) {
+@media (max-height: 480px) and (orientation: landscape) {
   .character-screen {
     gap: 8px;
     padding-block: 0 8px;
@@ -2094,9 +2110,11 @@ body:not(.touch-mode) .hud-actions > button {
   }
   .character-grid {
     gap: 10px;
+    width: min(94%, calc((100cqh - 55px) * 2.4));
+    aspect-ratio: 2.4 / 1;
   }
   .character-card strong {
     padding: 4px;
-    font-size: 16px;
+    font-size: clamp(14px, 2.4vw, 16px);
   }
 }

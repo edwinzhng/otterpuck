@@ -14,6 +14,29 @@
 .lesson-card::backdrop {
   background: #073b4b99;
 }
+.lesson-art {
+  position: relative;
+  min-width: 0;
+}
+.lesson-art svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.lesson-art img[data-turn="left"] + svg {
+  transform: scaleX(-1);
+}
+.lesson-art img:not([data-turn]) + svg,
+.lesson-art:has(img[hidden]) {
+  display: none;
+}
+@media (min-height: 541px) {
+  .lesson-card:has(img:not([hidden])) {
+    max-width: calc(46dvh * 1.5 + 6px);
+  }
+}
 .lesson-card img {
   display: block;
   width: 100%;
