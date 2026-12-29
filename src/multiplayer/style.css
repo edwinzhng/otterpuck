@@ -67,7 +67,7 @@
 .mode-screen .mode-card {
   flex-shrink: 0;
 }
-@media (min-width: 850px), (min-width: 620px) and (orientation: landscape) {
+@media (min-width: 850px), (min-width: 540px) and (orientation: landscape) {
   .mode-screen .mode-list {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

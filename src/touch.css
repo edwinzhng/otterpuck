@@ -342,15 +342,13 @@ body:not(.touch-mode) .touch-help {
 .touch-mode .menu-header .button {
   min-width: 48px;
 }
-@media (max-width: 370px) {
-  .touch-mode .wordmark {
-    font-size: 6vw;
-  }
-}
 .touch-mode .lobby-screen {
   left: max(20px, env(safe-area-inset-left));
   right: max(20px, env(safe-area-inset-right));
   bottom: max(14px, env(safe-area-inset-bottom));
+}
+.touch-mode .mode-screen {
+  bottom: max(44px, calc(32px + env(safe-area-inset-bottom)));
 }
 .touch-mode .setup-panel {
   max-height: 100%;

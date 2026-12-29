@@ -119,9 +119,9 @@
   color: var(--ink);
   transition: opacity 0.35s;
 }
-.boot-cover strong {
-  font-size: clamp(32px, 7vw, 58px);
-  letter-spacing: -0.04em;
+.boot-cover .wordmark {
+  justify-self: center;
+  width: min(82vw, 92dvh, 460px);
 }
 .boot-loader {
   position: relative;

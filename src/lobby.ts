@@ -30,7 +30,7 @@ const formationLabel = (formation: Formation): string =>
 
 export const lobbyMarkup = (): string => `
   <div id="menu" class="menu">
-    <header class="menu-header"><a class="wordmark" href="/">OTTERPUCK</a><nav>
+    <header class="menu-header"><a class="wordmark" href="/" aria-label="Otterpuck home"></a><nav>
       ${button("lobby-back", "←", "icon", 'aria-label="Back" hidden')}
       ${button("show-controls", "?", "icon", 'aria-label="Controls"')}
       ${button("show-settings", "⚙", "icon", 'aria-label="Settings"')}
